@@ -4,6 +4,7 @@ import { lockTenant, reserve, settle } from "./budget.ts";
 import { COMPACT_AT, KEEP_RECENT, recentStart, type Row } from "./context.ts";
 import { withScope, type Db } from "./db.ts";
 import { extract } from "./files/creations.ts";
+import { conversationVault, protect } from "./privacy.ts";
 import { costNano, estimateTokens, reasoningFor, type PriceTier, type ProviderAdapter, type Usage } from "./gateway/types.ts";
 
 const PROMPT = `Mantienes la memoria de una conversación entre una persona y un asistente. Escribe un resumen que permita continuarla sin haberla leído.
@@ -20,7 +21,7 @@ const MAX_SUMMARY = 1_500;
 
 export async function loadRows(db: Db, conversationId: string): Promise<Row[]> {
   return (await db.query(
-    `select m.id, m.seq, m.role, m.content,
+    `select m.id, m.seq, m.role, m.content, m.share_data as shared,
        coalesce((select json_agg(json_build_object('id',a.id,'name',a.name,'kind',a.kind,'format',a.format,'content',a.content,'tokens',a.tokens,'size_bytes',a.size_bytes,'deleted',a.deleted_at is not null) order by f.position)
          from message_files f join attachments a on a.id=f.file_id where f.message_id=m.id and m.role='user'), '[]') as files
      from messages m where m.conversation_id=$1 and m.superseded_at is null and m.content <> '' order by m.seq`, [conversationId])).rows;
@@ -37,12 +38,12 @@ function transcript(rows: Row[]) {
 
 export interface CompactJob { tenantId: string; ownerId: string; userId: string; departmentId: string | null; conversationId: string }
 /** Resume lo antiguo cuando la conversación crece. Usa el modelo habilitado más barato, dejando para el final los de contexto pequeño, que en las pruebas omitían datos. Se cobra como consumo de quien preguntó. */
-export async function compact(s: { pool: pg.Pool; simulated: boolean; adapterFor: (name: string) => ProviderAdapter }, job: CompactJob): Promise<boolean> {
+export async function compact(s: { pool: pg.Pool; simulated: boolean; adapterFor: (name: string) => ProviderAdapter; institution: string }, job: CompactJob): Promise<boolean> {
   const scope = { tenantId: job.tenantId, userId: job.ownerId };
   const plan = await withScope(s.pool, scope, async (db) => {
     const c = (await db.query("select summary, summary_seq from conversations where id=$1", [job.conversationId])).rows[0];
     if (!c) return;
-    const rows = (await loadRows(db, job.conversationId)).filter((r) => r.seq > c.summary_seq);
+    const all = await loadRows(db, job.conversationId), rows = all.filter((r) => r.seq > c.summary_seq);
     if (rows.reduce((n, r) => n + estimateTokens(r.content), 0) < COMPACT_AT) return;
     const old = rows.slice(0, recentStart(rows, KEEP_RECENT));
     if (!old.length) return;
@@ -54,17 +55,18 @@ export async function compact(s: { pool: pg.Pool; simulated: boolean; adapterFor
     if (!model) return;
     const prices: PriceTier[] = (await db.query("select * from model_prices where model_id=$1 and effective_from=$2", [model.id, model.effective_from])).rows;
     // Un texto enorme se recorta: los fragmentos relevantes se siguen recuperando del original.
-    const content = `${c.summary ? `<resumen_previo>\n${c.summary}\n</resumen_previo>\n\n` : ""}<conversacion>\n${transcript(old).slice(0, 150_000)}\n</conversacion>`;
+    const vault = conversationVault((await db.query("select privacy from tenants where id=$1", [job.tenantId])).rows[0].privacy, job.conversationId, s.institution, all);
+    const content = vault.mask(`${c.summary ? `<resumen_previo>\n${c.summary}\n</resumen_previo>\n\n` : ""}<conversacion>\n${transcript(old).slice(0, 150_000)}\n</conversacion>`);
     await lockTenant(db, job.tenantId);
     const ledgerId = await reserve(db, { ...job, messageId: randomUUID(), idempotencyKey: randomUUID(), modelId: model.id, prices, simulated: s.simulated, purpose: "summary",
       amountNano: costNano(prices, { inputTokens: estimateTokens(PROMPT + content), outputTokens: MAX_SUMMARY, cacheReadTokens: 0, cacheWriteTokens: 0 }) });
-    return { model, prices, content, ledgerId, from: c.summary_seq as number, last: old.at(-1)! };
+    return { model, prices, content, vault, ledgerId, from: c.summary_seq as number, last: old.at(-1)! };
   });
   if (!plan) return false;
   const started = Date.now();
   let text = "", usage: Usage | undefined, failure: unknown;
   try {
-    for await (const e of s.adapterFor(plan.model.adapter).stream({ providerModelId: plan.model.provider_model_id, system: PROMPT, messages: [{ role: "user", content: plan.content }], maxOutputTokens: MAX_SUMMARY, reasoning: reasoningFor(plan.model.capabilities), signal: AbortSignal.timeout(90_000) })) {
+    for await (const e of protect(s.adapterFor(plan.model.adapter), plan.vault).stream({ providerModelId: plan.model.provider_model_id, system: PROMPT, messages: [{ role: "user", content: plan.content }], maxOutputTokens: MAX_SUMMARY, reasoning: reasoningFor(plan.model.capabilities), signal: AbortSignal.timeout(90_000) })) {
       if (e.type === "delta") text += e.text;
       if (e.type === "usage") usage = e.usage;
     }

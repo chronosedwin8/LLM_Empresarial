@@ -2,12 +2,13 @@
 import { computed, ref, watch } from "vue";
 import { api, date, int, modelCost, modelReads, size, usd } from "../api";
 import Assistants from "../components/Assistants.vue";
+import Privacy from "../components/Privacy.vue";
 import Templates from "../components/Templates.vue";
 import LimitsForm, { type Limits } from "../components/LimitsForm.vue";
 import { useMoney } from "../money";
 import { useSession } from "../session";
 const me = useSession().me!, money = useMoney(), { root, dollars, unitName } = money;
-const tabs = ["Usuarios", "Departamentos", "Modelos", "Asistentes", "Plantillas", "Presupuestos", "Archivos", "Auditoría"] as const;
+const tabs = ["Usuarios", "Departamentos", "Modelos", "Asistentes", "Plantillas", "Presupuestos", "Datos personales", "Archivos", "Auditoría"] as const;
 const find = ref("");
 const plainText = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const shownUsers = computed(() => { const q = plainText(find.value.trim()); return q ? users.value.filter((u) => plainText([u.name, u.email, ...departments.value.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name)].join(" ")).includes(q)) : users.value; });
@@ -30,7 +31,7 @@ const actions: Record<string, string> = {
   "auth.login": "Inició sesión", "auth.password": "Cambió su contraseña", "root.set": "Se configuró Root", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
   "department.create": "Creó departamento", "department.rename": "Renombró departamento", "department.update": "Cambió departamento", "model.test": "Comprobó modelo", "department.delete": "Eliminó departamento", "model.update": "Cambió modelo",
   "budget.set": "Fijó presupuesto", "budget.delete": "Eliminó presupuesto", "settings.update": "Cambió ajustes", "conversation.delete": "Eliminó conversación",
-  "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos", "report.create": "Generó un reporte de uso", "assistant.create": "Creó asistente", "assistant.update": "Cambió asistente", "assistant.delete": "Eliminó asistente", "template.publish": "Publicó plantilla", "template.delete": "Retiró plantilla",
+  "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos", "report.create": "Generó un reporte de uso", "assistant.create": "Creó asistente", "assistant.update": "Cambió asistente", "assistant.delete": "Eliminó asistente", "template.publish": "Publicó plantilla", "privacy.hide": "Se ocultaron datos personales", "privacy.send": "Envió datos personales sin ocultar", "privacy.block": "Se bloqueó un mensaje con datos personales", "privacy.update": "Cambió la protección de datos", "template.delete": "Retiró plantilla",
 };
 
 async function load() {
@@ -152,6 +153,7 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
       </tr></tbody></table></div>
 
     <div v-if="tab === 'Asistentes'" class="space-y-4"><Assistants :departments="departments" :models="enabledModels.filter((m) => !m.capabilities.image_output)" /></div>
+    <div v-if="tab === 'Datos personales'" class="space-y-4"><Privacy /></div>
     <div v-if="tab === 'Plantillas'" class="card p-4"><Templates manage /></div>
 
     <template v-if="tab === 'Presupuestos'">

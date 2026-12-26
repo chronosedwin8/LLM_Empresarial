@@ -7,6 +7,7 @@ import { lockTenant, reserve, settle } from "../budget.ts";
 import { audit, type Db } from "../db.ts";
 import { HttpError, notFound } from "../errors.ts";
 import { costNano, estimateTokens, reasoningFor, type Usage } from "../gateway/types.ts";
+import { describe, privacySchema, Vault, type Counts } from "../privacy.ts";
 import { explain } from "../runs.ts";
 import { IMAGE_OUTPUT, levelOf, modelWithPrices } from "./chat.ts";
 
@@ -220,6 +221,21 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
       await audit(db, req.ctx, "settings.update", undefined, b);
       return { ok: true };
     });
+  });
+  app.get("/privacy", (req) => s.tx(req, async (db) => (await db.query("select privacy from tenants where id=$1", [req.ctx.tenantId])).rows[0].privacy));
+  app.put("/privacy", (req) => {
+    const b = privacySchema.parse(req.body);
+    b.terms = [...new Set(b.terms)];
+    return s.tx(req, async (db) => {
+      await db.query("update tenants set privacy=$2 where id=$1", [req.ctx.tenantId, b]);
+      await audit(db, req.ctx, "privacy.update", undefined, { mode: b.mode, off: b.off, terms: b.terms.length });
+      return b;
+    });
+  });
+  /** Muestra cómo quedaría un texto con esos ajustes. No guarda ni envía nada. */
+  app.post("/privacy/test", async (req) => {
+    const b = z.object({ text: z.string().max(20_000), privacy: privacySchema }).parse(req.body), counts: Counts = {};
+    return { text: new Vault({ ...b.privacy, mode: "hide" }, "prueba", s.brand.institution).mask(b.text, counts), found: describe(counts) };
   });
   app.get("/storage", (req) => s.tx(req, async (db) => ({
     s3: !!s.config.S3_BUCKET, retention_months: (await db.query("select file_retention_months m from tenants where id=$1", [req.ctx.tenantId])).rows[0].m,

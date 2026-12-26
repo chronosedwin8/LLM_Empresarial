@@ -15,7 +15,7 @@ import { extract, save, slidesHtml, slidesPptx, toHtml, type Creation } from "..
 import { count, useMoney } from "../money";
 import { useSession } from "../session";
 
-interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[] }
+interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[]; /** Datos personales que se ocultaron al proveedor, por tipo. */ hidden?: string; hidden_count?: number }
 interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean; assistant?: { id: string; name: string; available: boolean } | null }
 interface Model extends ModelInfo { is_default: boolean }
 
@@ -150,7 +150,7 @@ function pick(id?: string | null) {
 async function open(id?: string) {
   source?.close();
   const t = ++loadToken, before = modelId.value;
-  error.value = ""; editing.value = ""; menu.value = false;
+  error.value = ""; editing.value = ""; menu.value = false; asking.value = undefined;
   if (!id) { messages.value = []; conversation.value = undefined; assistant.value = undefined; pick(); loadStart().catch(fail); return; }
   try {
     const c = await api("GET", `/conversations/${id}`);
@@ -194,12 +194,15 @@ function listen(id: string) {
   es.addEventListener("done", (e) => { es.close(); apply((m) => Object.assign(m, JSON.parse(e.data))); void loadList().catch(fail); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) error.value = "Se perdió la conexión. Recarga para ver la respuesta."; };
 }
+/** Pregunta pendiente sobre los datos personales de un mensaje que no se ha enviado. */
+const asking = ref<{ message: string; canHide: boolean; again: (choice: "hide" | "send") => Promise<unknown> }>();
+const answer = async (choice: "hide" | "send") => { const a = asking.value; asking.value = undefined; await a?.again(choice); };
 /** Al regenerar o editar se conserva el tipo de respuesta: una imagen se vuelve a crear como imagen. */
-async function send(content: string | undefined, replaceMessageId?: string, fileIds: string[] = [], image = drawing.value) {
+async function send(content: string | undefined, replaceMessageId?: string, fileIds: string[] = [], image = drawing.value, personalData?: "hide" | "send", retryWith?: (choice: "hide" | "send") => Promise<unknown>): Promise<boolean> {
   const target = image ? imageModel.value?.id : modelId.value;
   if (sending.value || live.value || !target) return false;
   const options = image ? { modelId: target, aspect: aspect.value || undefined } : { modelId: target, reasoning: reasoning.value };
-  sending.value = true; error.value = "";
+  sending.value = true; error.value = ""; asking.value = undefined;
   try {
     let id = current.value;
     if (!id) {
@@ -207,26 +210,31 @@ async function send(content: string | undefined, replaceMessageId?: string, file
       await router.replace(`/c/${id}`);
     }
     // Reintentar el mismo envío tras un fallo de red reutiliza la clave y no cobra dos veces.
-    const signature = JSON.stringify([id, content, replaceMessageId, options, fileIds]);
+    const signature = JSON.stringify([id, content, replaceMessageId, options, fileIds, personalData]);
     if (retry?.signature !== signature) retry = { key: crypto.randomUUID(), signature };
-    try { await api("POST", `/conversations/${id}/messages`, { content, replaceMessageId, fileIds, ...options, idempotencyKey: retry.key }); }
+    try { await api("POST", `/conversations/${id}/messages`, { content, replaceMessageId, fileIds, ...options, personalData, idempotencyKey: retry.key }); }
     catch (e) { if (e instanceof ApiError && e.status) retry = undefined; throw e; }
     retry = undefined;
     await open(id);
     void loadList().catch(fail); // sin esperarla: si no, un Enter rápido se perdería
     return true;
-  } catch (e) { fail(e); return false; }
+  } catch (e) {
+    if (e instanceof ApiError && e.code.startsWith("personal_data") && e.status === 409)
+      asking.value = { message: e.message, canHide: e.code === "personal_data", again: retryWith ?? ((choice) => send(content, replaceMessageId, fileIds, image, choice)) };
+    else fail(e);
+    return false;
+  }
   finally { sending.value = false; }
 }
-async function submit() {
+async function submit(choice?: "hide" | "send") {
   if (!draft.value.trim() || waiting.value) return;
   waiting.value = true;
   try { await Promise.all([ready, uploads]); } catch (e) { fail(e); return; } finally { waiting.value = false; }
   const text = draft.value.trim();
   if (!text || blocked.value) return;
-  if (await send(deck.value ? deckRequest(text) : text, undefined, pending.value.map((f) => f.info!.id))) { deck.value = false; draft.value = ""; pending.value = []; await nextTick(); grow(); }
+  if (await send(deck.value ? deckRequest(text) : text, undefined, pending.value.map((f) => f.info!.id), drawing.value, choice, submit)) { deck.value = false; draft.value = ""; pending.value = []; await nextTick(); grow(); }
 }
-async function saveEdit(m: Msg) { const text = editText.value.trim(); if (text && (await send(text, m.id, [], isImage(messages.value[messages.value.indexOf(m) + 1]?.model_id)))) editing.value = ""; }
+async function saveEdit(m: Msg, choice?: "hide" | "send") { const text = editText.value.trim(); if (text && (await send(text, m.id, [], isImage(messages.value[messages.value.indexOf(m) + 1]?.model_id), choice, (c) => saveEdit(m, c)))) editing.value = ""; }
 const stop = () => live.value && api("POST", `/messages/${live.value.id}/stop`).catch(fail);
 async function copy(m: Msg) { try { await navigator.clipboard.writeText(m.content); copied.value = m.id; setTimeout(() => (copied.value = ""), 1500); } catch { error.value = "El navegador no permitió copiar."; } }
 async function rename(c: Conv) {
@@ -333,18 +341,24 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
                 <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
                 <span class="ml-1">{{ modelName(m.model_id) }}</span>
                 <span v-if="m.usage_status" :title="root ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
+                <span v-if="m.hidden_count" :title="m.hidden">· {{ m.hidden_count === 1 ? "Se ocultó 1 dato personal" : `Se ocultaron ${m.hidden_count} datos personales` }}</span>
               </div>
             </div>
           </article>
         </div>
       </div>
-      <form class="mx-auto w-full max-w-3xl px-4 pb-4" @submit.prevent="submit">
+      <form class="mx-auto w-full max-w-3xl px-4 pb-4" @submit.prevent="submit()">
         <p v-if="error" class="error mb-2" role="alert">{{ error }}</p>
+        <div v-if="asking" class="card mb-2 space-y-2 !border-accent p-3 text-sm" role="alertdialog" aria-label="Datos personales">
+          <p>{{ asking.message }}</p>
+          <div class="flex flex-wrap gap-2"><button v-if="asking.canHide" type="button" class="btn btn-main" @click="answer('hide')">Ocultarlos y enviar</button><button type="button" class="btn" @click="answer('send')">Enviar sin ocultar</button><button type="button" class="link" @click="asking = undefined">Cancelar</button></div>
+        </div>
         <ul v-if="pending.length" class="mb-2 flex flex-wrap gap-2" aria-label="Archivos por enviar">
           <li v-for="f in pending" :key="f.key" class="card flex max-w-full items-start gap-2 px-3 py-1.5 text-sm" :class="{ '!border-danger': problem(f) }">
             <span class="min-w-0"><span class="block max-w-64 truncate" :title="f.name">{{ f.name }}</span>
               <span v-if="problem(f)" class="error block text-xs">{{ problem(f) }}</span>
-              <span v-else class="block text-xs text-muted">{{ f.info ? `${size(f.info.size_bytes)}, unos ${int(f.info.tokens)} tokens${f.info.kind === "pdf" ? ", escaneado" : ""}` : "Procesando…" }}</span></span>
+              <span v-else class="block text-xs text-muted">{{ f.info ? `${size(f.info.size_bytes)}, unos ${int(f.info.tokens)} tokens${f.info.kind === "pdf" ? ", escaneado" : ""}` : "Procesando…" }}</span>
+              <span v-if="f.info && f.info.kind !== 'text' && me?.privacyMode !== 'off'" class="block text-xs text-muted">Los datos personales que contenga no se pueden ocultar.</span></span>
             <button type="button" class="link" :aria-label="`Quitar ${f.name}`" @click="dropFile(f)">Quitar</button>
           </li>
         </ul>

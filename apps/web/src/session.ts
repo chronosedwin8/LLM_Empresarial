@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { api, ApiError } from "./api";
 
-export interface Me { userId: string; tenantId: string; name: string; email: string; org: string; role: "root" | "admin" | "manager" | "member"; simulated: boolean; /** Valor de una consulta. Solo lo recibe Root. */ queryNano?: number }
+export interface Me { userId: string; tenantId: string; name: string; email: string; org: string; role: "root" | "admin" | "manager" | "member"; simulated: boolean; /** hide, warn, block u off. */ privacyMode: string; /** Valor de una consulta. Solo lo recibe Root. */ queryNano?: number }
 export const useSession = defineStore("session", {
   state: () => ({ me: null as Me | null, loaded: false }),
   actions: {

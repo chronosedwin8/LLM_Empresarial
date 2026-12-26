@@ -9,6 +9,7 @@ import { exportBlocks } from "../export/index.ts";
 import { saveFile } from "../files/library.ts";
 import { costNano, estimateTokens, reasoningFor, type Usage } from "../gateway/types.ts";
 import { blocksText, checkAnalysis, digest, REPORT_PROMPT, reportBlocks } from "../report.ts";
+import { protect, Vault } from "../privacy.ts";
 import { gatherStats } from "../stats.ts";
 import { modelWithPrices } from "./chat.ts";
 import { checkPeriod, period } from "./stats.ts";
@@ -27,12 +28,13 @@ export function reportRoutes(app: FastifyInstance, s: Services) {
       await lockTenant(db, tenantId);
       const ledgerId = await reserve(db, { tenantId, userId, departmentId: departmentIds[0] ?? null, conversationId: randomUUID(), messageId: randomUUID(), idempotencyKey: randomUUID(), modelId: model.id, prices, simulated: s.simulated, purpose: "summary",
         amountNano: costNano(prices, { inputTokens: estimateTokens(REPORT_PROMPT + content), outputTokens: maxOutputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 }) });
-      return { model, prices, ledgerId, reasoning, maxOutputTokens };
+      const vault = new Vault((await db.query("select privacy from tenants where id=$1", [tenantId])).rows[0].privacy, ledgerId, s.brand.institution);
+      return { model, prices, ledgerId, vault, reasoning, maxOutputTokens };
     });
     const started = Date.now();
     let text = "", usage: Usage | undefined;
     try {
-      for await (const e of s.adapterFor(plan.model.adapter).stream({ providerModelId: plan.model.provider_model_id, system: REPORT_PROMPT, messages: [{ role: "user", content }], maxOutputTokens: plan.maxOutputTokens, reasoning: plan.reasoning, signal: AbortSignal.timeout(90_000) })) {
+      for await (const e of protect(s.adapterFor(plan.model.adapter), plan.vault).stream({ providerModelId: plan.model.provider_model_id, system: REPORT_PROMPT, messages: [{ role: "user", content }], maxOutputTokens: plan.maxOutputTokens, reasoning: plan.reasoning, signal: AbortSignal.timeout(90_000) })) {
         if (e.type === "delta") text += e.text;
         if (e.type === "usage") usage = e.usage;
       }

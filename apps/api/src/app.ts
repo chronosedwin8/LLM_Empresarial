@@ -32,6 +32,7 @@ export interface Ctx {
   allowedModels: string[] | null;
   /** Valor de una consulta de referencia. Solo Root puede conocerlo. */
   queryNano: number;
+  privacyMode: string;
 }
 declare module "fastify" { interface FastifyRequest { ctx: Ctx }
   interface FastifyInstance { services: Services }
@@ -143,7 +144,7 @@ async function loadSession(s: Services, req: FastifyRequest): Promise<Ctx> {
   const scope = { tenantId: session.tenant_id, userId: session.user_id };
   const row = await withScope(s.pool, scope, async (db) =>
     (await db.query(
-      `select m.role, m.allowed_models as "ownModels", u.name, u.email, t.name as org, t.query_nano as "queryNano",
+      `select m.role, m.allowed_models as "ownModels", u.name, u.email, t.name as org, t.query_nano as "queryNano", t.privacy->>'mode' as "privacyMode",
          array(select department_id from department_members d where d.user_id=u.id order by d.created_at) as "departmentIds",
          (select json_agg(p.allowed_models) from department_members d join departments p on p.id=d.department_id where d.user_id=u.id) as "departmentModels"
        from memberships m join users u on u.id=m.user_id join tenants t on t.id=m.tenant_id

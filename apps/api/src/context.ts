@@ -21,7 +21,7 @@ const RECALL = 1_500;
 const CHUNK = 900;
 
 export interface ContextFile { id: string; name: string; kind: "text" | "image" | "pdf"; format: string; content: string; tokens: number; size_bytes: number; deleted: boolean }
-export interface Row { id: string; seq: number; role: "user" | "assistant"; content: string; files: ContextFile[] }
+export interface Row { id: string; seq: number; role: "user" | "assistant"; content: string; files: ContextFile[]; /** Se decidió enviarlo sin ocultar sus datos personales. */ shared?: boolean }
 export interface Built { notes: string; messages: { role: "user" | "assistant"; content: string; files: ContextFile[] }[]; /** Tokens que habría costado enviar todo. */ full: number }
 
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();

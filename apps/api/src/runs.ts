@@ -101,7 +101,7 @@ export class RunManager {
     const { tenantId, ownerId, userId, departmentId, conversationId, messageId } = spec;
     const failed = (what: string) => (err: Error) => this.#log.warn({ messageId, errName: err.name, errMessage: err.message }, what);
     if (text.includes("```")) await extractCreations(this.#pool, this.#files, this.#brand, { tenantId, ownerId, userId, id: messageId }).catch(failed("no se guardaron los archivos de la respuesta; se reintentará"));
-    await compact({ pool: this.#pool, ...this.#inference }, { tenantId, ownerId, userId, departmentId, conversationId }).catch(failed("no se pudo resumir la conversación; se reintentará con la próxima respuesta"));
+    await compact({ pool: this.#pool, ...this.#inference, institution: this.#brand.institution }, { tenantId, ownerId, userId, departmentId, conversationId }).catch(failed("no se pudo resumir la conversación; se reintentará con la próxima respuesta"));
   }
   /** Espera a las respuestas en curso y a sus tareas. */
   async idle() {

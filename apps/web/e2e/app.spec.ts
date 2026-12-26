@@ -589,3 +589,43 @@ test("asistentes y plantillas: crearlos, elegirlos y usarlos", async ({ page, br
   await other.getByRole("button", { name: "Usar Correo corto" }).click();
   await expect(other.getByLabel("Mensaje")).toHaveValue("Responde este correo en tres frases.");
 });
+
+test("datos personales: se ocultan, se pregunta o se bloquea según la organización", async ({ page, browser }) => {
+  const t = await makeTenant(["admin", "member"]);
+  const other = await (await browser.newContext()).newPage();
+  await login(other, t.users[1]!.email);
+  await compose(other, "Escribe a ana@correo.co, C.C. 72.123.456");
+  await expect(other.getByText("Se ocultaron 2 datos personales")).toBeVisible();
+  await expect(other.locator(".prose")).toContainText("ana@correo.co, C.C. 72.123.456"); // la simulación repite lo recibido
+  await expect(other.locator(".prose")).not.toContainText("[C");
+  await shot(other, "privacidad-chat");
+
+  await login(page, t.users[0]!.email);
+  await page.goto("/admin");
+  await page.getByRole("tab", { name: "Datos personales" }).click();
+  await page.getByLabel("Probar un texto").fill("Tel. 3001234567 de Marta Lucía");
+  await page.getByLabel("Nombres y términos por proteger").fill("Marta Lucia");
+  await page.getByRole("button", { name: "Probar" }).click();
+  await expect(page.getByText(/Se ocultaría: 1 teléfono y 1 término reservado/)).toBeVisible();
+  await shot(page, "privacidad-admin");
+  await page.getByRole("radio", { name: /Preguntar/ }).check();
+  await page.getByRole("button", { name: "Guardar protección" }).click();
+  await expect(page.getByText("Protección guardada.")).toBeVisible();
+  await compose(other, "Saluda a marta lucía");
+  const ask = other.getByRole("alertdialog", { name: "Datos personales" });
+  await expect(ask).toContainText("1 término reservado");
+  await shot(other, "privacidad-pregunta");
+  await expect(other.getByLabel("Mensaje")).toHaveValue("Saluda a marta lucía");
+  await ask.getByRole("button", { name: "Ocultarlos y enviar" }).click();
+  await expect(other.getByText("Se ocultó 1 dato personal")).toBeVisible();
+  await expect(other.getByLabel("Mensaje")).toHaveValue("");
+
+  await page.getByRole("radio", { name: /Bloquear/ }).check();
+  await page.getByRole("button", { name: "Guardar protección" }).click();
+  await expect(page.getByText("Protección guardada.")).toBeVisible();
+  await compose(other, "Otra vez marta lucía");
+  await expect(other.getByRole("alert")).toContainText("no permite enviarlos");
+  await page.getByRole("tab", { name: "Auditoría" }).click();
+  await expect(page.getByRole("cell", { name: "Se bloqueó un mensaje con datos personales" })).toBeVisible();
+  expect(await page.locator("body").innerText()).not.toMatch(/marta|72\.?123/i);
+});

@@ -31,6 +31,8 @@ export class Brand {
     this.custom = !!dir && existsSync(join(dir, "marca.json"));
     this.info = this.custom ? schema.parse(JSON.parse(readFileSync(join(dir, "marca.json"), "utf8"))) : NEUTRAL;
   }
+  /** Datos públicos de la institución: no son personales y no se ocultan. */
+  get institution() { return [this.info.name, ...this.info.footer].join("\n"); }
   file(name: string): Buffer | undefined {
     if (!this.custom) return;
     if (!this.#cache.has(name)) { const path = join(this.#dir, name); this.#cache.set(name, existsSync(path) ? readFileSync(path) : undefined); }
