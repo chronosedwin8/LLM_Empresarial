@@ -6,6 +6,7 @@ import { HttpError } from "./errors.ts";
 import { compact } from "./compact.ts";
 import { IMAGE_TOKENS } from "./files/files.ts";
 import { extractCreations, saveFile } from "./files/library.ts";
+import type { Brand } from "./brand.ts";
 import type { FileStore } from "./files/store.ts";
 import { imageFormat } from "./gateway/images.ts";
 import { ceilingNano, costNano, estimateTokens, fitOutput, UserError, type ChatMessage, type PriceTier, type ProviderAdapter, type Reasoning, type Usage } from "./gateway/types.ts";
@@ -67,11 +68,12 @@ export class RunManager {
   #pool: pg.Pool;
   #log: FastifyBaseLogger;
   #files: FileStore;
+  #brand: Brand;
   #inference: { simulated: boolean; adapterFor: (name: string) => ProviderAdapter };
   /** Tareas posteriores a cada respuesta, por conversación: guardar sus archivos y resumir lo antiguo. */
   #after = new Map<string, Promise<void>>();
-  constructor(pool: pg.Pool, log: FastifyBaseLogger, files: FileStore, inference: { simulated: boolean; adapterFor: (name: string) => ProviderAdapter }) {
-    this.#pool = pool; this.#log = log; this.#files = files; this.#inference = inference;
+  constructor(pool: pg.Pool, log: FastifyBaseLogger, files: FileStore, brand: Brand, inference: { simulated: boolean; adapterFor: (name: string) => ProviderAdapter }) {
+    this.#pool = pool; this.#log = log; this.#files = files; this.#brand = brand; this.#inference = inference;
   }
 
   async #saveImage(spec: RunSpec, bytes: Uint8Array) {
@@ -98,7 +100,7 @@ export class RunManager {
   async #afterwards(spec: RunSpec, text: string) {
     const { tenantId, ownerId, userId, departmentId, conversationId, messageId } = spec;
     const failed = (what: string) => (err: Error) => this.#log.warn({ messageId, errName: err.name, errMessage: err.message }, what);
-    if (text.includes("```")) await extractCreations(this.#pool, this.#files, { tenantId, ownerId, userId, id: messageId }).catch(failed("no se guardaron los archivos de la respuesta; se reintentará"));
+    if (text.includes("```")) await extractCreations(this.#pool, this.#files, this.#brand, { tenantId, ownerId, userId, id: messageId }).catch(failed("no se guardaron los archivos de la respuesta; se reintentará"));
     await compact({ pool: this.#pool, ...this.#inference }, { tenantId, ownerId, userId, departmentId, conversationId }).catch(failed("no se pudo resumir la conversación; se reintentará con la próxima respuesta"));
   }
   /** Espera a las respuestas en curso y a sus tareas. */

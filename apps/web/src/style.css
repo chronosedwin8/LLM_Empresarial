@@ -34,6 +34,8 @@
 @layer components {
   .btn { @apply inline-flex items-center justify-center rounded-md border border-line bg-panel px-3 py-1.5 text-sm hover:bg-soft; }
   .btn-main { @apply border-accent bg-accent font-medium text-accent-ink hover:bg-accent hover:opacity-90; }
+  .tool { @apply inline-flex h-9 min-w-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted hover:bg-soft hover:text-ink disabled:cursor-default disabled:opacity-50; }
+  .tool[aria-pressed="true"] { @apply bg-soft text-accent; }
   .link { @apply rounded px-1.5 py-1 text-xs text-muted hover:bg-soft hover:text-ink; }
   .field { @apply w-full rounded-md border border-line bg-panel px-3 py-2 text-sm; }
   .label { @apply mb-1 block text-sm font-medium; }
@@ -65,3 +67,8 @@
 .prose .file-bar { display: flex; align-items: center; gap: .25rem; padding: .3rem .5rem .3rem 1rem; font-size: .8em; border-bottom: 1px solid var(--line); }
 .prose .file-bar span { margin-right: auto; font-weight: 500; }
 .prose .file pre { border: 0; border-radius: 0; max-height: 24rem; }
+
+.prose .deck { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .9rem 1rem; }
+.prose .deck > div { flex: 1 1 14rem; min-width: 0; }
+.prose .deck strong, .prose .deck span { display: block; overflow-wrap: anywhere; }
+.prose .deck span { color: var(--color-muted, #667); font-size: .85rem; }

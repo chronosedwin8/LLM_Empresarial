@@ -75,7 +75,7 @@ it("guarda en S3 lo subido y lo generado, por persona y mes, y permite buscar, f
   expect((await a!.api("GET", `/files/${html.id}`)).body).toContain("Hola, Colegio");
   expect((await b!.api("GET", `/files/${html.id}/text`)).status).toBe(404);
   // Regenerar tareas no duplica archivos.
-  await maintain(app.services.pool, app.services.files, () => {});
+  await maintain(app.services.pool, app.services.files, app.services.brand, () => {});
   expect(await a!.list()).toHaveLength(5);
 
   expect((await a!.api("POST", "/files/delete", { ids: [html.id, notes.id] })).body).toEqual({ deleted: 2 });
@@ -139,7 +139,7 @@ it("elimina lo vencido según la política del administrador", async () => {
   const { people: [admin, user], tenantId } = await team(["admin", "member"]);
   const [old, recent] = [await user!.upload("viejo.txt", Buffer.from("a")), await user!.upload("nuevo.txt", Buffer.from("b"))];
   await age(tenantId, user!.id, old.id, 7);
-  const run = () => maintain(app.services.pool, app.services.files, (e) => { throw e; });
+  const run = () => maintain(app.services.pool, app.services.files, app.services.brand, (e) => { throw e; });
   expect((await admin!.api("GET", "/admin/settings")).body.file_retention_months).toBe(6);
   expect((await admin!.api("GET", "/admin/storage")).body).toMatchObject({ s3: true, retention_months: 6, ages: [{ months: 0, files: 1, bytes: 1 }, { months: 7, files: 1, bytes: 1 }] });
   expect((await user!.api("PATCH", "/admin/settings", { fileRetentionMonths: 1 })).status).toBe(403);

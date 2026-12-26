@@ -1,7 +1,7 @@
 import { reactive, ref, watch } from "vue";
 import { api, type LibraryFile } from "./api";
 
-export const TYPES: Record<string, string> = { image: "Imágenes", pdf: "PDF", word: "Word", sheet: "Excel y CSV", slides: "PowerPoint", web: "Páginas web", code: "Código", text: "Texto", other: "Otros" };
+export const TYPES: Record<string, string> = { image: "Imágenes", pdf: "PDF", word: "Word", sheet: "Excel y CSV", slides: "Presentaciones", web: "Páginas web", code: "Código", text: "Texto", other: "Otros" };
 /** Lista filtrable y paginada de archivos, para la biblioteca y el selector del chat. */
 export function useFiles() {
   const filter = reactive({ view: "all", q: "", type: "", format: "", sort: "recent" });

@@ -49,7 +49,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
   pool.on("error", (err) => app.log.error({ err }, "conexión inactiva perdida"));
   const files = createStore(config), brand = new Brand(config.BRAND_DIR);
   const simulated = config.INFERENCE_MODE !== "live", adapterFor = opts.adapterFor ?? createAdapters(config);
-  const runs = new RunManager(pool, app.log, files, { simulated, adapterFor });
+  const runs = new RunManager(pool, app.log, files, brand, { simulated, adapterFor });
   const s: Services = {
     config, pool, runs, files, brand, simulated, adapterFor,
     tx: (req, fn) => withScope(pool, req.ctx, fn),
@@ -106,7 +106,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
   const sweep = () => runs.sweep().catch((err) => app.log.error({ err }, "falló la conciliación de reservas"));
   const timer = setInterval(sweep, 60_000).unref();
   const failed = (err: unknown) => app.log.error({ err }, "falló el mantenimiento de archivos");
-  const clean = () => void maintain(pool, files, failed).catch(failed);
+  const clean = () => void maintain(pool, files, brand, failed).catch(failed);
   const first = setTimeout(clean, 20_000).unref(), cleaner = setInterval(clean, 3600_000).unref();
   app.addHook("onReady", async () => { await sweep(); });
   // preClose: los streams SSE abiertos terminan antes de que Fastify espere a las conexiones.

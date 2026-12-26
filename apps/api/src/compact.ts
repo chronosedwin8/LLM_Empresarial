@@ -30,7 +30,7 @@ export async function loadRows(db: Db, conversationId: string): Promise<Row[]> {
 function transcript(rows: Row[]) {
   return rows.map((r) => {
     let content = r.content;
-    if (r.role === "assistant") for (const c of extract(content)) if (c.text.split("\n").length >= 40) content = content.replace(c.text, () => `(código de ${c.name})`);
+    if (r.role === "assistant") for (const c of extract(content)) if (c.kind !== "slides" && c.text.split("\n").length >= 40) content = content.replace(c.text, () => `(código de ${c.name})`);
     return `${r.role === "user" ? "Persona" : "Asistente"}: ${r.files.map((f) => `[adjuntó ${f.name}] `).join("")}${content}`;
   }).join("\n\n");
 }

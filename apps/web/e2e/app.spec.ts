@@ -407,3 +407,57 @@ test("compartir un chat: ambos lo ven y lo continúan", async ({ page, browser }
   await mate.getByRole("button", { name: "Compartidos conmigo" }).click();
   await expect(mate.getByLabel("Archivos", { exact: true }).getByRole("listitem")).toHaveCount(3);
 });
+
+test("presentaciones: pedirla, presentarla, responder y descargarla sin conexión", async ({ page, browser }) => {
+  const t = await makeTenant(["member"]);
+  await login(page, t.users[0]!.email);
+  await page.getByRole("button", { name: "Crear presentación" }).click();
+  await page.getByLabel("¿Para quién es?").fill("docentes");
+  await page.getByLabel("Diapositivas").selectOption("5");
+  await shot(page, "presentacion-formulario");
+  await compose(page, "Uso de la plataforma");
+  await expect(page.getByRole("article", { name: "Tú" })).toContainText("Crea una presentación de unas 5 diapositivas para docentes.");
+  await expect(page.getByRole("button", { name: "Ver Presentación simulada" })).toBeVisible();
+  await page.getByRole("button", { name: "Ver Presentación simulada" }).click();
+  const deck = page.frameLocator("iframe");
+  await expect(deck.getByRole("heading", { name: "Presentación simulada" })).toBeVisible();
+  // El teclado controla la presentación desde que se abre.
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await deck.getByRole("button", { name: "Dos" }).click();
+  await expect(deck.getByText("¡Correcto!")).toBeVisible();
+  await shot(page, "presentacion");
+  const preview = page.getByRole("complementary", { name: "Vista de Presentación simulada.html" });
+  const [ppt] = await Promise.all([page.waitForEvent("download"), preview.getByRole("button", { name: "PowerPoint" }).click()]);
+  expect(ppt.suggestedFilename()).toBe("Presentación simulada.pptx");
+  const [html] = await Promise.all([page.waitForEvent("download"), preview.getByRole("button", { name: "Descargar HTML" }).click()]);
+  // El archivo descargado funciona solo: sin red y sin la aplicación.
+  const context = await browser.newContext({ offline: true, viewport: { width: 1366, height: 768 } }), alone = await context.newPage();
+  const requests: string[] = [];
+  alone.on("request", (r) => { if (!/^(file|data|about):/.test(r.url())) requests.push(r.url()); });
+  const path = test.info().outputPath("deck.html");
+  await html.saveAs(path);
+  await alone.goto(`file:///${path.replaceAll("\\", "/")}`);
+  await alone.keyboard.press("ArrowRight");
+  await expect(alone.getByText("Primero")).toBeVisible();
+  await expect(alone.getByText("Segundo")).toHaveCSS("opacity", "0");
+  await alone.keyboard.press("ArrowRight");
+  await expect(alone.getByText("Segundo")).toHaveCSS("opacity", "1");
+  const [speaker] = await Promise.all([context.waitForEvent("page"), alone.keyboard.press("n")]);
+  await speaker.getByRole("button", { name: "Anterior" }).click();
+  await speaker.getByRole("button", { name: "Anterior" }).click();
+  await expect(speaker.getByText("Saludar.")).toBeVisible();
+  await expect(alone.locator(".frame.on h1")).toHaveText("Presentación simulada");
+  await alone.keyboard.press("o");
+  await expect(alone.locator(".frame")).toHaveCount(4);
+  await alone.locator(".frame").nth(2).click();
+  await expect(alone.locator("#count")).toHaveText("3 / 4");
+  expect(requests).toEqual([]);
+  await context.close();
+  await page.bringToFront();
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  await page.getByLabel("Tipo").selectOption("slides");
+  await expect(page.getByLabel("Archivos", { exact: true }).getByRole("listitem")).toHaveCount(2);
+  await page.getByRole("button", { name: "Ver Presentación simulada.html" }).click();
+  await expect(page.frameLocator("iframe").getByRole("heading", { name: "Presentación simulada" })).toBeVisible();
+});

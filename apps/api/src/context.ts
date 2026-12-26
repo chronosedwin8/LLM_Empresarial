@@ -81,8 +81,8 @@ function dropOldCode(rows: Row[]) {
     if (r.role !== "assistant" || !r.content.includes("```")) return r;
     let content = r.content;
     for (const c of extract(r.content).toReversed()) {
-      const key = c.named ? c.name : `*.${c.name.split(".").pop()}`;
-      if (c.text.split("\n").length >= 40 && seen.has(key)) content = content.replace(c.text, () => `(Versión anterior de ${c.name}, omitida: más adelante está la vigente.)`);
+      const key = c.kind === "slides" ? "*.slides" : c.named ? c.name : `*.${c.name.split(".").pop()}`;
+      if ((c.kind === "slides" || c.text.split("\n").length >= 40) && seen.has(key)) content = content.replace(c.text, () => `(Versión anterior de ${c.name}, omitida: más adelante está la vigente.)`);
       seen.add(key);
     }
     return content === r.content ? r : { ...r, content };

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { withScope, type Db } from "../db.ts";
 import { estimateTokens } from "../gateway/types.ts";
-import { extension, extract, isFile } from "./creations.ts";
+import { deckHtml } from "../slides/index.ts";
+import type { Brand } from "../brand.ts";
+import { extension, extract, isFile, SLIDES } from "./creations.ts";
 import { fileKey, type FileStore } from "./store.ts";
 
 export interface NewFile {
@@ -31,7 +33,7 @@ export const linkFiles = (db: Db, tenantId: string, messageId: string, ids: stri
      join attachments a on a.id=x.id where a.deleted_at is null on conflict do nothing`, [tenantId, messageId, ids]);
 
 /** Convierte en archivos los bloques de código de una respuesta terminada. */
-export async function extractCreations(pool: pg.Pool, store: FileStore, m: { tenantId: string; ownerId: string; userId: string; id: string }) {
+export async function extractCreations(pool: pg.Pool, store: FileStore, brand: Brand, m: { tenantId: string; ownerId: string; userId: string; id: string }) {
   const scope = { tenantId: m.tenantId, userId: m.userId }, owner = { tenantId: m.tenantId, userId: m.ownerId };
   // Se marca antes de empezar para que dos tareas simultáneas no dupliquen archivos.
   const row = await withScope(pool, owner, async (db) => (await db.query("update messages set extracted_at=now() where id=$1 and extracted_at is null returning content, created_at", [m.id])).rows[0]);
@@ -40,8 +42,11 @@ export async function extractCreations(pool: pg.Pool, store: FileStore, m: { ten
   let saved = 0;
   try {
     for (const c of extract(row.content).filter((x) => isFile(x) && x.text.trim())) {
-      const bytes = Buffer.from(c.text, "utf8");
-      await saveFile(store, (fn) => withScope(pool, scope, fn), { ...scope, messageId: m.id, name: c.name, kind: "text", format: extension(c.name), origin: "generated", bytes, content: c.text, tokens: estimateTokens(c.text) + 20, at: row.created_at });
+      // De una presentación se guarda el archivo listo para presentar; su contenido queda como texto para buscarla y corregirla.
+      const slides = c.kind === "slides", html = slides ? await deckHtml(c.text, brand, { store, tx: (fn) => withScope(pool, scope, fn), userId: m.userId, messageId: m.id }) : undefined;
+      if (slides && !html) continue;
+      const bytes = Buffer.from(html ?? c.text, "utf8");
+      await saveFile(store, (fn) => withScope(pool, scope, fn), { ...scope, messageId: m.id, name: c.name, kind: "text", format: slides ? SLIDES : extension(c.name), origin: "generated", bytes, content: c.text, tokens: estimateTokens(c.text) + 20, at: row.created_at });
       saved++;
     }
   } catch (err) {
@@ -69,9 +74,9 @@ async function purge(pool: pg.Pool, store: FileStore, f: { tenantId: string; use
 }
 
 /** Tarea periódica: vencidos según la política, borrados pendientes y respuestas sin convertir en archivos. */
-export async function maintain(pool: pg.Pool, store: FileStore, onError: (err: unknown) => void) {
+export async function maintain(pool: pg.Pool, store: FileStore, brand: Brand, onError: (err: unknown) => void) {
   const each = async (sql: string, fn: (r: any) => Promise<unknown>) => { for (const r of (await pool.query(sql)).rows) await fn(r).catch(onError); };
   await each("select * from expired_files()", (r) => removeFiles(pool, store, { tenantId: r.tenant_id, userId: r.user_id }, [r.id]));
   await each("select * from purgeable_files()", (r) => purge(pool, store, { tenantId: r.tenant_id, userId: r.user_id, id: r.id, key: r.storage_key }));
-  await each("select * from pending_extractions()", (r) => extractCreations(pool, store, { tenantId: r.tenant_id, ownerId: r.owner_id, userId: r.user_id, id: r.id }));
+  await each("select * from pending_extractions()", (r) => extractCreations(pool, store, brand, { tenantId: r.tenant_id, ownerId: r.owner_id, userId: r.user_id, id: r.id }));
 }

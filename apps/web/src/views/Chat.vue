@@ -5,10 +5,11 @@ import { api, ApiError, carried, int, levelName, queries, size, upload, usd, typ
 import { brand, art } from "../brand";
 import ExportMenu from "../components/ExportMenu.vue";
 import FilePicker from "../components/FilePicker.vue";
+import Icon from "../components/Icon.vue";
 import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
 import ShareDialog from "../components/ShareDialog.vue";
-import { extract, save, toHtml, type Creation } from "../creations";
+import { extract, save, slidesHtml, slidesPptx, toHtml, type Creation } from "../creations";
 import { useSession } from "../session";
 
 interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[] }
@@ -32,13 +33,19 @@ let retry: { key: string; signature: string } | undefined;
 const current = computed(() => route.params.id as string | undefined);
 const live = computed(() => messages.value.find((m) => m.status === "streaming"));
 const modelName = (id?: string) => models.value.find((m) => m.id === id)?.display_name ?? id;
-const preview = ref<{ files: Creation[]; index: number }>();
+const preview = ref<{ files: Creation[]; index: number; messageId?: string }>();
 async function fileAction(e: MouseEvent, m: Msg) {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-file]");
   if (!b) return;
   const files = extract(m.content), index = Number(b.dataset.file), file = files[index];
   if (!file) return;
-  if (b.dataset.act === "view") preview.value = { files, index };
+  if (b.dataset.act === "view") preview.value = { files, index, messageId: m.id };
+  else if (file.kind === "slides") {
+    const html = b.dataset.act === "download", label = b.textContent;
+    (b as HTMLButtonElement).disabled = true; b.textContent = "Preparando…"; error.value = "";
+    try { if (html) save(file.name, await slidesHtml(file.text, m.id)); else await slidesPptx(file.text, m.id); } catch (e) { fail(e); }
+    b.disabled = false; b.textContent = label;
+  }
   else if (b.dataset.act === "download") save(file.name, file.text);
   else try { await navigator.clipboard.writeText(file.text); b.textContent = "Copiado"; setTimeout(() => (b.textContent = "Copiar"), 1500); } catch { error.value = "El navegador no permitió copiar."; }
 }
@@ -53,6 +60,9 @@ const ready = api<Model[]>("GET", "/models").then((m) => { models.value = m; loa
 const chatModels = computed(() => models.value.filter((m) => !m.capabilities.image_output));
 const imageModel = computed(() => models.value.find((m) => m.capabilities.image_output));
 const drawing = ref(false), aspect = ref("");
+/** Las opciones se escriben en el mensaje: se ven en el chat y se conservan al regenerar. */
+const deck = ref(false), deckOptions = ref({ audience: "", slides: "10", tone: "" });
+const deckRequest = (text: string) => `Crea una presentación de unas ${deckOptions.value.slides} diapositivas${deckOptions.value.audience.trim() ? ` para ${deckOptions.value.audience.trim()}` : ""}${deckOptions.value.tone ? `, con tono ${deckOptions.value.tone}` : ""}.\n\nTema y contenido: ${text}`;
 const ASPECTS = { "": "Formato automático", "1:1": "Cuadrada", "16:9": "Horizontal", "9:16": "Vertical", "4:3": "Horizontal 4:3", "3:4": "Vertical 3:4" };
 const model = computed(() => (drawing.value ? imageModel.value : chatModels.value.find((m) => m.id === modelId.value)));
 const isImage = (id?: string) => !!id && id === imageModel.value?.id;
@@ -205,7 +215,7 @@ async function submit() {
   try { await Promise.all([ready, uploads]); } catch (e) { fail(e); return; } finally { waiting.value = false; }
   const text = draft.value.trim();
   if (!text || blocked.value) return;
-  if (await send(text, undefined, pending.value.map((f) => f.info!.id))) { draft.value = ""; pending.value = []; await nextTick(); grow(); }
+  if (await send(deck.value ? deckRequest(text) : text, undefined, pending.value.map((f) => f.info!.id))) { deck.value = false; draft.value = ""; pending.value = []; await nextTick(); grow(); }
 }
 async function saveEdit(m: Msg) { const text = editText.value.trim(); if (text && (await send(text, m.id, [], isImage(messages.value[messages.value.indexOf(m) + 1]?.model_id)))) editing.value = ""; }
 const stop = () => live.value && api("POST", `/messages/${live.value.id}/stop`).catch(fail);
@@ -224,7 +234,7 @@ function grow() { const b = box.value; if (b) { b.style.height = "auto"; b.style
 const enter = (e: KeyboardEvent) => { if (!e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(); } };
 const vFocus = { mounted: (el: HTMLElement) => el.focus() };
 
-watch(current, (id) => { preview.value = undefined; if (!sending.value) drawing.value = false; if (!sending.value) void open(id); });
+watch(current, (id) => { preview.value = undefined; if (!sending.value) drawing.value = deck.value = false; if (!sending.value) void open(id); });
 onMounted(async () => {
   attach(carried.files); carried.files = [];
   try { await ready; pick(modelId.value); await Promise.all([loadList(), current.value ? open(current.value) : undefined]); } catch (e) { fail(e); }
@@ -318,12 +328,19 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
           </li>
         </ul>
         <div class="card p-2 focus-within:border-accent" :class="{ '!border-accent !bg-soft': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="dropped">
-          <textarea ref="box" v-model="draft" rows="1" class="block w-full resize-none bg-transparent px-2 py-1.5 outline-none" :placeholder="drawing ? 'Describe la imagen que quieres' : 'Escribe un mensaje'" aria-label="Mensaje" @input="grow" @keydown.enter="enter" @paste="paste" />
-          <div class="mt-1 flex flex-wrap items-center gap-2">
+          <div v-if="deck" class="mb-1 flex flex-wrap items-end gap-3 border-b border-line px-2 pb-2 text-sm">
+            <div class="min-w-48 flex-1"><label class="label" for="da">¿Para quién es?</label><input id="da" v-model="deckOptions.audience" class="field" maxlength="80" placeholder="padres de familia, docentes…" /></div>
+            <div><label class="label" for="dn">Diapositivas</label><select id="dn" v-model="deckOptions.slides" class="field"><option v-for="n in ['5', '8', '10', '15', '20']" :key="n">{{ n }}</option></select></div>
+            <div><label class="label" for="dt">Tono</label><select id="dt" v-model="deckOptions.tone" class="field"><option value="">Automático</option><option v-for="t in ['formal', 'cercano', 'didáctico', 'persuasivo']" :key="t" :value="t">{{ t[0]!.toUpperCase() + t.slice(1) }}</option></select></div>
+          </div>
+          <textarea ref="box" v-model="draft" rows="1" class="block w-full resize-none bg-transparent px-2 py-1.5 outline-none" :placeholder="deck ? 'Escribe el tema y el contenido, o adjunta los archivos y di qué quieres destacar' : drawing ? 'Describe la imagen que quieres' : 'Escribe un mensaje'" aria-label="Mensaje" @input="grow" @keydown.enter="enter" @paste="paste" />
+          <div class="mt-1 flex flex-wrap items-center gap-1">
             <input ref="picker" type="file" multiple class="hidden" :accept="accept" aria-label="Elegir archivos" @change="chosen" />
-            <button type="button" class="btn" :disabled="!model" @click="picker?.click()">Adjuntar</button>
-            <button type="button" class="btn" :disabled="!model" @click="picking = true">Biblioteca</button>
-            <button v-if="imageModel" type="button" class="btn" :class="{ '!border-accent !bg-soft': drawing }" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; box?.focus()">Crear imagen</button>
+            <button type="button" class="tool" title="Adjuntar archivos" aria-label="Adjuntar" :disabled="!model" @click="picker?.click()"><Icon name="attach" /></button>
+            <button type="button" class="tool" title="Elegir de la biblioteca" aria-label="Biblioteca" :disabled="!model" @click="picking = true"><Icon name="library" /></button>
+            <button v-if="imageModel" type="button" class="tool" title="Crear imagen" aria-label="Crear imagen" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; deck = false; box?.focus()"><Icon name="image" /><span v-if="drawing">Imagen</span></button>
+            <button v-if="chatModels.length" type="button" class="tool" title="Crear presentación" aria-label="Crear presentación" :aria-pressed="deck" @click="deck = !deck; drawing = false; box?.focus()"><Icon name="slides" /><span v-if="deck">Presentación</span></button>
+            <span class="mx-1 h-5 w-px bg-line" />
             <select v-if="drawing" v-model="aspect" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Formato de la imagen"><option v-for="(n, k) in ASPECTS" :key="k" :value="k">{{ n }}</option></select>
             <ModelPicker v-else-if="chatModels.length" v-model="modelId" :models="chatModels" class="min-w-0" />
             <select v-if="!drawing && levels.length" v-model="reasoning" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Razonamiento" title="Más razonamiento ayuda en problemas difíciles, pero tarda y consume más.">
@@ -331,14 +348,14 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
             </select>
             <span v-else-if="model?.capabilities.reasoning" class="px-1 text-sm text-muted" title="Este modelo no permite ajustar el razonamiento. Elige otro para cambiarlo.">Razona siempre</span>
             <span v-if="loaded && !models.length" class="text-sm text-muted">No tienes modelos asignados. Consulta al administrador.</span>
-            <button v-if="live" type="button" class="btn ml-auto" @click="stop">Detener</button>
-            <button v-else class="btn btn-main ml-auto" :disabled="!draft.trim() || sending || waiting || !model || broken">{{ waiting ? "Procesando…" : "Enviar" }}</button>
+            <button v-if="live" type="button" class="tool ml-auto border border-line" title="Detener la respuesta" aria-label="Detener" @click="stop"><Icon name="stop" /></button>
+            <button v-else class="btn btn-main ml-auto !px-2" title="Enviar (Enter)" aria-label="Enviar" :disabled="!draft.trim() || sending || waiting || !model || broken"><span v-if="waiting" class="px-1">Procesando…</span><Icon v-else name="send" /></button>
           </div>
         </div>
       </form>
     </section>
     <FilePicker v-if="picking" :max="10 - pending.length" @choose="attach" @close="picking = false; box?.focus()" />
     <ShareDialog v-if="sharing" kind="conversations" :id="sharing.id" :name="sharing.title" @saved="(on: boolean) => { if (conversation && conversation.id === sharing?.id) conversation.shared = on; loadList().catch(fail); }" @close="sharing = undefined" />
-    <Preview v-if="preview" :files="preview.files" :index="preview.index" class="w-[45%] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:w-full" @close="preview = undefined" />
+    <Preview v-if="preview" :files="preview.files" :index="preview.index" :message-id="preview.messageId" class="w-[45%] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:w-full" @close="preview = undefined" />
   </div>
 </template>

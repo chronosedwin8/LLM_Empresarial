@@ -9,7 +9,7 @@ import { removeFiles, saveFile } from "../files/library.ts";
 const MAX_UPLOADS_PER_DAY = 300;
 /** Grupos del filtro «Tipo»; lo que no esté en ninguno aparece en «Otros». */
 export const TYPES: Record<string, string[]> = {
-  image: ["png", "jpeg", "gif", "webp", "svg"], pdf: ["pdf"], word: ["docx"], sheet: ["xlsx", "csv", "tsv"], slides: ["pptx"], web: ["html", "htm", "css"],
+  image: ["png", "jpeg", "gif", "webp", "svg"], pdf: ["pdf"], word: ["docx"], sheet: ["xlsx", "csv", "tsv"], slides: ["pptx", "presentacion"], web: ["html", "htm", "css"],
   code: ["js", "jsx", "ts", "tsx", "vue", "py", "sql", "json", "xml", "yaml", "yml", "java", "c", "cpp", "cs", "php", "rb", "go", "rs", "kt", "swift", "r", "sh", "ps1", "bat", "bas", "vb", "ini", "toml"], text: ["txt", "md", "log"],
 };
 const id = z.object({ id: z.uuid() });
@@ -54,7 +54,7 @@ export function fileRoutes(app: FastifyInstance, s: Services) {
   app.get("/files/:id/text", async (req) => {
     const p = id.parse(req.params);
     const rows = await s.tx(req, async (db) => (await db.query(
-      `select a.id, a.name, a.content from attachments a where a.deleted_at is null and a.kind='text' and (a.id=$1 or a.origin='generated' and exists
+      `select a.id, a.name, a.format, a.content from attachments a where a.deleted_at is null and a.kind='text' and (a.id=$1 or a.origin='generated' and exists
          (select 1 from message_files f join message_files g on g.message_id=f.message_id where f.file_id=$1 and g.file_id=a.id)) order by a.id=$1 desc limit 20`, [p.id])).rows);
     if (rows[0]?.id !== p.id) throw notFound();
     return rows;

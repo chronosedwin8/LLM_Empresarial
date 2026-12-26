@@ -1,10 +1,11 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Services } from "../app.ts";
 import { HttpError, notFound } from "../errors.ts";
-import { blocksOf, exportBlocks, FORMATS, titleOf } from "../export/index.ts";
+import { blocksOf, exportBlocks, fileSlug, FORMATS, titleOf } from "../export/index.ts";
 import { extension } from "../files/creations.ts";
 import { saveFile } from "../files/library.ts";
+import { deckHtml, deckPptx, type Finder } from "../slides/index.ts";
 import { estimateTokens } from "../gateway/types.ts";
 
 const MAX_CONTENT = 1_000_000;
@@ -36,5 +37,23 @@ export function exportRoutes(app: FastifyInstance, s: Services) {
     const title = titleOf(blocks, source.name.replace(/\.\w+$/, "")), bytes = await exportBlocks(blocks, b.format, title, s.brand);
     // El texto queda guardado para buscarlo en la biblioteca y para adjuntarlo a otro chat.
     return saveFile(s.files, (fn) => s.tx(req, fn), { tenantId, userId, messageId: b.messageId, name: `${title}.${b.format}`, kind: "text", format: b.format, origin: "generated", bytes, content: source.content, tokens: estimateTokens(source.content) + 20 });
+  });
+
+  const slides = z.object({ content: z.string().min(1).max(MAX_CONTENT), messageId: z.uuid().optional() });
+  const finder = (req: FastifyRequest, messageId?: string): Finder => ({ store: s.files, tx: (fn) => s.tx(req, fn), userId: req.ctx.userId, messageId });
+  const unreadable = () => new HttpError(400, "invalid", "No se pudo leer la presentación. Pide que la escriba de nuevo.");
+  /** Presentación en un solo archivo HTML, para la vista previa y la descarga. */
+  app.post("/slides/html", async (req) => {
+    const b = slides.parse(req.body), html = await deckHtml(b.content, s.brand, finder(req, b.messageId));
+    if (!html) throw unreadable();
+    return { html };
+  });
+  app.post("/slides/pptx", async (req) => {
+    const b = slides.parse(req.body), { tenantId, userId } = req.ctx, saved = await s.tx(req, async (db) => (await db.query(
+      "select id, name, kind, format, size_bytes from attachments where user_id=$1 and format='pptx' and origin='generated' and deleted_at is null and content=$2 and created_at > now() - interval '1 day' order by created_at desc limit 1", [userId, b.content])).rows[0]);
+    if (saved) return saved;
+    const made = await deckPptx(b.content, s.brand, finder(req, b.messageId));
+    if (!made) throw unreadable();
+    return saveFile(s.files, (fn) => s.tx(req, fn), { tenantId, userId, messageId: b.messageId, name: `${fileSlug(made.title) || "Presentación"}.pptx`, kind: "text", format: "pptx", origin: "generated", bytes: made.bytes, content: b.content, tokens: estimateTokens(b.content) + 20 });
   });
 }
