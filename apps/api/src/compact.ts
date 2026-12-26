@@ -21,7 +21,7 @@ const MAX_SUMMARY = 1_500;
 
 export async function loadRows(db: Db, conversationId: string): Promise<Row[]> {
   return (await db.query(
-    `select m.id, m.seq, m.role, m.content, m.share_data as shared,
+    `select m.id, m.seq, m.role, m.content, m.share_data as shared, m.steps,
        coalesce((select json_agg(json_build_object('id',a.id,'name',a.name,'kind',a.kind,'format',a.format,'content',a.content,'tokens',a.tokens,'size_bytes',a.size_bytes,'deleted',a.deleted_at is not null) order by f.position)
          from message_files f join attachments a on a.id=f.file_id where f.message_id=m.id and m.role='user'), '[]') as files
      from messages m where m.conversation_id=$1 and m.superseded_at is null and m.content <> '' order by m.seq`, [conversationId])).rows;

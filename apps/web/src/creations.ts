@@ -11,7 +11,7 @@ export const formatLabel = (ext: string) => NAMES[ext] ?? ext.toUpperCase();
 export const kindLabel = (c: Creation) => c.kind === "slides" ? "Presentación" : formatLabel(c.name.split(".").pop()!.toLowerCase());
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img", "video", "audio"], FORBID_ATTR: ["style"] });
+const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img", "video", "audio", "source", "picture", "image", "feimage", "use"], FORBID_ATTR: ["style", "background", "srcset", "poster"] });
 export function toHtml(content: string, tools: boolean): string {
   let n = 0;
   const renderer = new Renderer();

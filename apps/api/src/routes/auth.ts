@@ -12,6 +12,11 @@ const email = z.string().trim().toLowerCase().pipe(z.email("Correo no válido.")
 /** Cambia la contraseña propia y cierra las demás sesiones. */
 export function accountRoutes(app: FastifyInstance, s: Services) {
   const limiter = new AttemptLimiter();
+  /** Preferencia propia de internet. No concede nada que el administrador haya quitado. */
+  app.patch("/me", (req) => {
+    const b = z.object({ webAccess: z.boolean() }).parse(req.body);
+    return s.tx(req, async (db) => { await db.query("update users set web_access=$2 where id=$1", [req.ctx.userId, b.webAccess]); return { webAccess: b.webAccess }; });
+  });
   app.post("/me/password", async (req) => {
     const b = z.object({ current: z.string().max(200), next: password }).parse(req.body), { userId, tenantId, tokenHash } = req.ctx;
     if (limiter.blocked(userId)) throw new HttpError(429, "too_many", "Demasiados intentos. Espera unos minutos.");

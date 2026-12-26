@@ -79,6 +79,9 @@ const HEADERS: [RegExp, Kind, (cell: string) => boolean][] = [
   [/cuenta (bancaria|de ahorros|corriente)|^(numero|no\.?) de cuenta$/, "CUENTA", (c) => /^[\d -]+$/.test(c) && digits(c).length >= 8],
 ];
 
+/** ¿El título de una columna anuncia datos personales? */
+export const headerKind = (title: string): Kind | undefined => { const h = plain(title.replace(/[*"]/g, "").trim()); return h.length <= 40 ? HEADERS.find(([re]) => re.test(h))?.[1] : undefined; };
+
 interface Hit { start: number; end: number; kind: Kind }
 function tableHits(text: string): { hits: Hit[]; /** Zonas de tabla: ahí un número suelto no se interpreta. */ zones: [number, number][] } {
   const hits: Hit[] = [], zones: [number, number][] = [];
@@ -184,6 +187,14 @@ export class Vault {
     if (!this.active) return;
     for (const h of this.#find(text)) if (numeric(h.kind)) { const k = keyOf(h.kind, text.slice(h.start, h.end)); if (!this.#known.has(k)) this.#known.set(k, h.kind); }
   }
+  /** Un valor cuyo tipo ya se conoce, por ejemplo por la columna de la que salió. */
+  hide(text: string, values: [value: string, kind: string][]) {
+    if (!this.active) return text;
+    for (const [raw, kind] of values.toSorted((a, b) => b[0].length - a[0].length))
+      if (!this.#privacy.off.includes(kind as Kind) && !this.#exempt.has(keyOf(kind as Kind, raw))) text = text.replace(new RegExp(`(?<![\\p{L}\\d])${raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "gu"), () => `[${this.#code(kind as Kind, raw)}]`);
+    return text;
+  }
+  hasCode(text: string) { return this.active && text.search(CODE) >= 0; }
   #code(kind: Kind, raw: string) {
     const key = keyOf(kind, raw), seen = this.#codes.get(key);
     if (seen) return seen;
@@ -227,7 +238,7 @@ export function protect(adapter: ProviderAdapter, vault: Vault): ProviderAdapter
   if (!vault.active) return adapter;
   return {
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
-      const messages: ChatMessage[] = req.messages.map((m) => ({ ...m, content: vault.mask(m.content) }));
+      const messages: ChatMessage[] = req.messages.map((m) => ({ ...m, content: vault.mask(m.content), ...(m.results && { results: m.results.map((r) => ({ ...r, text: vault.mask(r.text) })) }) }));
       let system = vault.mask(req.system), held = "";
       if (vault.used && system && !system.includes(CODES_NOTE)) system += CODES_NOTE;
       for await (const e of adapter.stream({ ...req, system, messages })) {

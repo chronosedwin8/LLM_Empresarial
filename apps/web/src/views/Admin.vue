@@ -35,9 +35,9 @@ const actions: Record<string, string> = {
 };
 
 async function load() {
-  const [u, d, m] = await Promise.all([api("GET", "/admin/users"), api("GET", "/admin/departments"), api("GET", "/admin/models")]);
-  users.value = u.users; invitations.value = u.invitations; departments.value = d; models.value = m;
-  if (tab.value === "Presupuestos") { budgets.value = (await api("GET", "/usage")).budgets; const st = await api("GET", "/admin/settings"); maxRequest.value = st.max_request_nano / 1e9; queryUsd.value = st.query_nano / 1e9; }
+  const [u, d, m, st] = await Promise.all([api("GET", "/admin/users"), api("GET", "/admin/departments"), api("GET", "/admin/models"), api("GET", "/admin/settings")]);
+  webOrg.value = st.web_allowed; users.value = u.users; invitations.value = u.invitations; departments.value = d; models.value = m;
+  if (tab.value === "Presupuestos") { budgets.value = (await api("GET", "/usage")).budgets; maxRequest.value = st.max_request_nano / 1e9; queryUsd.value = st.query_nano / 1e9; }
   if (tab.value === "Archivos") { storage.value = await api("GET", "/admin/storage"); keep.value = storage.value!.retention_months; }
   if (tab.value === "Auditoría") logs.value = await api("GET", "/admin/audit");
 }
@@ -53,6 +53,8 @@ const sendInvite = () => run(async () => {
   inviteUrl.value = (await api("POST", "/admin/invitations", { ...invite.value, departmentId: invite.value.departmentId || null })).url;
   invite.value = { email: "", role: "member", departmentId: "" };
 });
+const webOrg = ref(true);
+const setWeb = (on: boolean) => run(async () => { await api("PATCH", "/admin/settings", { webAllowed: on }); notice.value = on ? "Consulta a internet permitida." : "Consulta a internet desactivada para toda la organización."; await useSession().load(); });
 const patchUser = (id: string, body: object) => run(() => api("PATCH", `/admin/users/${id}`, body));
 const managing = ref("");
 const enabledModels = computed(() => models.value.filter((m) => m.enabled));
@@ -110,17 +112,21 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
         <button class="btn btn-main !py-2">Crear invitación</button>
         <p v-if="inviteUrl" class="w-full text-sm">Comparte este enlace, válido 7 días. No se volverá a mostrar:<br /><code class="select-all break-all" data-testid="invite-url">{{ inviteUrl }}</code></p>
       </form>
+      <div class="card flex flex-wrap items-center gap-x-4 gap-y-1 p-4"><label class="flex items-center gap-2 font-medium"><input type="checkbox" :checked="webOrg" aria-label="Internet para la organización" @change="setWeb(checked($event))" />Permitir la consulta a internet</label>
+        <span class="text-sm text-muted">Los modelos pueden {{ me?.webSearch ? "buscar y leer enlaces" : "leer los enlaces que se les den" }}. Si la desactivas, se apaga para todos. En la columna Internet la decides por persona.</span>
+        <span v-if="!me.webSearch" class="w-full text-sm">Falta activar la búsqueda: ejecuta infra/crear-busqueda.sh en AWS CloudShell y copia en .env las líneas que muestra.</span></div>
       <div v-if="users.length > 8" class="flex flex-wrap items-center gap-3"><input v-model="find" class="field !w-72" type="search" aria-label="Buscar usuario" placeholder="Buscar por nombre, correo o departamento" /><span class="text-sm text-muted">{{ shownUsers.length }} de {{ users.length }} usuarios</span></div>
-      <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Usuario</th><th>Rol</th><th>Departamentos</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
+      <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Usuario</th><th>Rol</th><th>Departamentos</th><th class="num">Este mes</th><th>Modelos</th><th>Internet</th><th></th></tr></thead><tbody>
         <template v-for="u in shownUsers" :key="u.id"><tr :class="{ 'opacity-60': u.disabled_at }">
           <td><div>{{ u.name }}</div><div class="text-muted">{{ u.email }}</div></td>
           <td><select class="field !w-auto" :value="u.role" :disabled="u.id === me.userId || u.role === 'root'" :aria-label="`Rol de ${u.name}`" @change="patchUser(u.id, { role: val($event) })"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option><option v-if="u.role === 'root'" value="root">Root</option></select></td>
           <td><details v-if="departments.length" class="min-w-44"><summary class="cursor-pointer" :aria-label="`Departamentos de ${u.name}`">{{ departments.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name).join(", ") || "Ninguno" }}</summary><div class="mt-2 grid gap-1"><label v-for="d in departments" :key="d.id" class="inline-flex items-center gap-1.5"><input type="checkbox" :checked="u.department_ids.includes(d.id)" :disabled="locked(u)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label></div></details><span v-else class="text-muted">Crea uno primero</span></td>
           <td class="num whitespace-nowrap">{{ money.show(u.month_spent_nano) }}<div class="text-muted">{{ u.month_limit_nano === null ? "sin límite" : `de ${money.show(u.month_limit_nano)}` }}</div></td>
           <td class="max-w-56">{{ access(u) }}<div class="text-muted">{{ u.allowed_models ? "lista propia" : u.department_ids.length ? "según departamento" : "" }}</div></td>
+          <td><input :key="`${u.id}${u.web_allowed}${webOrg}`" type="checkbox" :checked="u.web_allowed" :disabled="!webOrg || locked(u)" :aria-label="`Internet para ${u.name}`" @change="patchUser(u.id, { webAllowed: checked($event) })" /></td>
           <td class="num whitespace-nowrap"><button v-if="!locked(u)" class="link" :aria-expanded="managing === u.id" :aria-label="`Límites de ${u.name}`" @click="manage(u.id)">Límites</button><button v-if="u.id !== me.userId && u.role !== 'root'" class="link" @click="patchUser(u.id, { disabled: !u.disabled_at })">{{ u.disabled_at ? "Reactivar" : "Desactivar" }}</button></td>
         </tr>
-        <tr v-if="managing === u.id"><td colspan="6" class="bg-bg">
+        <tr v-if="managing === u.id"><td colspan="7" class="bg-bg">
           <LimitsForm :month-limit-nano="u.month_limit_nano" :allowed-models="u.allowed_models" :models="enabledModels" inherit-label="Según su departamento"
             hint="La lista propia tiene prioridad sobre la del departamento. Sin departamento, puede usar todos los habilitados." @save="saveLimits(`/admin/users/${u.id}`, u.name, $event)" @cancel="managing = ''" /></td></tr></template></tbody></table></div>
       <div v-if="invitations.length" class="card overflow-x-auto"><table class="table"><thead><tr><th>Invitación pendiente</th><th>Rol</th><th>Vence</th><th></th></tr></thead><tbody>

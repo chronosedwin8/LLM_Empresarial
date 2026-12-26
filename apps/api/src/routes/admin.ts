@@ -46,7 +46,7 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   // Usuarios
   app.get("/users", (req) => s.tx(req, async (db) => ({
     users: (await db.query(
-      `select u.id, u.name, u.email, m.role, m.disabled_at, m.allowed_models,
+      `select u.id, u.name, u.email, m.role, m.disabled_at, m.allowed_models, m.web_allowed,
          ${monthColumns("user", "u.id", "$2")},
          array(select department_id from department_members d where d.user_id=u.id order by d.created_at) as department_ids
        from memberships m join users u on u.id=m.user_id where m.tenant_id=$1 order by u.name`, [req.ctx.tenantId, s.simulated])).rows,
@@ -54,7 +54,7 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   })));
   app.patch("/users/:id", (req) => {
     const p = z.object({ id: uuid }).parse(req.params);
-    const b = z.object({ role: role.optional(), disabled: z.boolean().optional(), departmentIds: z.array(uuid).max(50).optional(), ...limitFields }).parse(req.body);
+    const b = z.object({ role: role.optional(), disabled: z.boolean().optional(), departmentIds: z.array(uuid).max(50).optional(), /** Permiso para consultar internet. */ webAllowed: z.boolean().optional(), ...limitFields }).parse(req.body);
     if (p.id === req.ctx.userId && (b.role || b.disabled !== undefined)) throw new HttpError(400, "self", "No puedes cambiar tu propio rol ni desactivarte.");
     return s.tx(req, async (db) => {
       const { tenantId } = req.ctx;
@@ -63,6 +63,7 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
         `update memberships set role=coalesce($3,role), disabled_at=case when $4::boolean is null then disabled_at when $4 then now() end
          where tenant_id=$1 and user_id=$2`, [tenantId, p.id, b.role ?? null, b.disabled ?? null]);
       if (!done.rowCount) throw notFound();
+      if (b.webAllowed !== undefined) await db.query("update memberships set web_allowed=$3 where tenant_id=$1 and user_id=$2", [tenantId, p.id, b.webAllowed]);
       if (b.allowedModels !== undefined)
         await db.query("update memberships set allowed_models=$3 where tenant_id=$1 and user_id=$2", [tenantId, p.id, await checkModels(db, b.allowedModels)]);
       if (b.monthLimitNano !== undefined) await setMonthLimit(db, tenantId, "user", p.id, b.monthLimitNano);
@@ -210,14 +211,15 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   });
 
   // Presupuestos
-  app.get("/settings", (req) => s.tx(req, async (db) => (await db.query("select max_request_nano, query_nano, file_retention_months from tenants where id=$1", [req.ctx.tenantId])).rows[0]));
+  app.get("/settings", (req) => s.tx(req, async (db) => (await db.query("select max_request_nano, query_nano, file_retention_months, web_allowed from tenants where id=$1", [req.ctx.tenantId])).rows[0]));
   const nano = z.number().int().max(1e15);
   app.patch("/settings", (req) => {
-    const b = z.object({ maxRequestNano: nano.positive().optional(), queryNano: nano.positive().optional(), /** null = no eliminar */ fileRetentionMonths: z.number().int().min(1).max(120).nullable().optional() }).parse(req.body);
+    const b = z.object({ maxRequestNano: nano.positive().optional(), queryNano: nano.positive().optional(), /** null = no eliminar */ fileRetentionMonths: z.number().int().min(1).max(120).nullable().optional(), /** Internet para toda la organización. */ webAllowed: z.boolean().optional() }).parse(req.body);
     if (b.maxRequestNano !== undefined || b.queryNano !== undefined) rootOnly(req, "Solo Root puede cambiar el máximo por mensaje y el valor de la consulta.");
     return s.tx(req, async (db) => {
       await db.query("update tenants set max_request_nano=coalesce($2,max_request_nano), query_nano=coalesce($3,query_nano) where id=$1", [req.ctx.tenantId, b.maxRequestNano ?? null, b.queryNano ?? null]);
       if (b.fileRetentionMonths !== undefined) await db.query("update tenants set file_retention_months=$2 where id=$1", [req.ctx.tenantId, b.fileRetentionMonths]);
+      if (b.webAllowed !== undefined) await db.query("update tenants set web_allowed=$2 where id=$1", [req.ctx.tenantId, b.webAllowed]);
       await audit(db, req.ctx, "settings.update", undefined, b);
       return { ok: true };
     });

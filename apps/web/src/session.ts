@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { api, ApiError } from "./api";
 
-export interface Me { userId: string; tenantId: string; name: string; email: string; org: string; role: "root" | "admin" | "manager" | "member"; simulated: boolean; /** hide, warn, block u off. */ privacyMode: string; /** Valor de una consulta. Solo lo recibe Root. */ queryNano?: number }
+export interface Me { userId: string; tenantId: string; name: string; email: string; org: string; role: "root" | "admin" | "manager" | "member"; simulated: boolean; /** Lo permite la organización. */ webAllowed: boolean; /** Preferencia propia. */ webAccess: boolean; /** Hay buscador configurado; si no, solo se leen enlaces. */ webSearch: boolean; /** hide, warn, block u off. */ privacyMode: string; /** Valor de una consulta. Solo lo recibe Root. */ queryNano?: number }
 export const useSession = defineStore("session", {
   state: () => ({ me: null as Me | null, loaded: false }),
   actions: {

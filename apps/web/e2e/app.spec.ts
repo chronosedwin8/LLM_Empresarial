@@ -543,6 +543,62 @@ test("Root elige dólares o consultas; un administrador solo ve consultas", asyn
   await shot(other, "cuenta");
 });
 
+test("internet y cálculos: cada persona elige, el administrador permite y se ve lo consultado", async ({ page, browser }) => {
+  const t = await makeTenant(["root", "admin", "member"]);
+  const mine = await (await browser.newContext()).newPage();
+  await login(mine, t.users[2]!.email);
+  const net = mine.getByRole("button", { name: "Internet" });
+  await expect(net).toHaveAttribute("aria-pressed", "true");
+  await mine.getByLabel("Elegir archivos").setInputFiles([{ name: "gastos.csv", mimeType: "text/csv", buffer: Buffer.from("area;valor\nPreescolar;1.500\nPrimaria;2.500\n") }]);
+  await mine.getByLabel("Mensaje").fill('¿Cuánto suman? [[usar calcular {"que":"Suma de gastos","consulta":"select sum(valor) as total from gastos"}]] [[usar buscar_en_internet {"consulta":"inflación Colombia"}]] [[usar leer_pagina {"url":"https://ejemplo.com/noticia"}]]');
+  await mine.getByRole("button", { name: "Enviar" }).click();
+  const summary = mine.getByText("1 cálculo exacto, 1 búsqueda en internet, 1 página leída");
+  await summary.click();
+  const steps = mine.getByRole("list", { name: "Consultas del modelo" });
+  await expect(steps.getByText("Cálculo: Suma de gastos")).toBeVisible();
+  await expect(steps.getByRole("link", { name: "Resultado simulado" })).toHaveAttribute("href", "https://ejemplo.com/noticia");
+  await steps.getByText("Ver la consulta").click();
+  await expect(steps.getByText("select sum(valor)")).toBeVisible();
+  await shot(mine, "consultas");
+  await mine.reload();
+  await expect(summary).toBeVisible();
+  await net.click();
+  await expect(net).toHaveAttribute("aria-pressed", "false");
+  await compose(mine, 'Sin red [[usar buscar_en_internet {"consulta":"algo"}]]');
+  await expect(mine.locator("article")).toHaveCount(4);
+  await expect(mine.getByRole("button", { name: "Regenerar" })).toBeVisible();
+  await expect(mine.getByText(/búsqueda en internet/)).toHaveCount(1);
+  await mine.reload();
+  await expect(net).toHaveAttribute("aria-pressed", "false");
+  await net.click();
+
+  // Un administrador, sin ser Root, decide por persona y para todos.
+  await login(page, t.users[1]!.email);
+  await page.goto("/admin");
+  await page.getByRole("tab", { name: "Usuarios" }).click();
+  const person = page.getByRole("checkbox", { name: "Internet para member" }), all = page.getByRole("checkbox", { name: "Internet para la organización" });
+  await expect(person).toBeChecked();
+  await shot(page, "internet-admin");
+  await person.click();
+  await expect(person).not.toBeChecked();
+  await mine.reload();
+  await expect(net).toBeDisabled();
+  await person.click();
+  await expect(person).toBeChecked();
+  await all.click();
+  await expect(page.getByText("desactivada para toda la organización")).toBeVisible();
+  await expect(person).toBeDisabled();
+  await page.reload();
+  await page.getByRole("tab", { name: "Usuarios" }).click();
+  await expect(all).not.toBeChecked();
+  await mine.reload();
+  await expect(net).toBeDisabled();
+  await mine.setViewportSize({ width: 390, height: 844 });
+  await mine.emulateMedia({ colorScheme: "dark" });
+  await expect.poll(() => mine.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(mine, "consultas-movil");
+});
+
 test("asistentes y plantillas: crearlos, elegirlos y usarlos", async ({ page, browser }) => {
   const t = await makeTenant(["admin", "member"]);
   await login(page, t.users[0]!.email);

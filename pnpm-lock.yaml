@@ -10,6 +10,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@aws-sdk/client-bedrock-agentcore':
+        specifier: ^3.1197.0
+        version: 3.1197.0
       '@aws-sdk/client-bedrock-runtime':
         specifier: ^3.1197.0
         version: 3.1197.0
@@ -119,6 +122,10 @@ packages:
 
   '@aws-sdk/checksums@3.1003.0':
     resolution: {integrity: sha512-W8qHobioYECJiH7Z6VvkFhkvpFKvN0Uup4MMYvSdWypZvHyd2bmeRwjpI/UWPHOUbYgU6RzoW39pr5YTkloj5Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-bedrock-agentcore@3.1197.0':
+    resolution: {integrity: sha512-gMo6RvG3gihB1Z8O6PdqkVKf7Tdm2vxXEW1LMKkMRY8+2GgWwICrrKNl3dCdSsU+WPsV8L6RpHekLa18hquFXQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-bedrock-runtime@3.1197.0':
@@ -2170,6 +2177,17 @@ snapshots:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-bedrock-agentcore@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 

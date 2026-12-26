@@ -11,6 +11,11 @@ const schema = z.object({
   AWS_REGION: z.string().default("us-east-2"),
   /** Solo para crear imágenes con Google. */
   GEMINI_API_KEY: z.string().trim().optional(),
+  /** Búsqueda en internet con Amazon Bedrock AgentCore. En EC2 basta el rol de la instancia; las claves propias son para otros equipos. */
+  WEB_SEARCH: z.enum(["on", "off"]).default("off").transform((v) => v === "on"),
+  WEB_SEARCH_REGION: z.string().trim().default(""),
+  WEB_SEARCH_ACCESS_KEY_ID: z.string().trim().default(""),
+  WEB_SEARCH_SECRET_ACCESS_KEY: z.string().trim().default(""),
   MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8192),
   FILES_DIR: z.string().default(fileURLToPath(new URL("../../../data/files", import.meta.url))),
   /** Identidad de la organización (scripts/import-brand.ts). Sin esa carpeta se usa un estilo neutro. */

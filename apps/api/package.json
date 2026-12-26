@@ -16,6 +16,7 @@
     "test:live": "node --env-file=../../.env scripts/test-live.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-agentcore": "^3.1197.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1197.0",
     "@aws-sdk/client-s3": "^3.1197.0",
     "@expo-google-fonts/roboto-condensed": "^0.4.2",

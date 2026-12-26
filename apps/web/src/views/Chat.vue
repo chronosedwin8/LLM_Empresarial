@@ -11,16 +11,17 @@ import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
 import Dialog from "../components/Dialog.vue";
 import Templates, { type Template } from "../components/Templates.vue";
+import Steps, { type Step } from "../components/Steps.vue";
 import ShareDialog from "../components/ShareDialog.vue";
 import { extract, save, slidesHtml, slidesPptx, toHtml, type Creation } from "../creations";
 import { count, useMoney } from "../money";
 import { useSession } from "../session";
 
-interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[]; /** Datos personales que se ocultaron al proveedor, por tipo. */ hidden?: string; hidden_count?: number }
+interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; steps?: Step[] | null; user_id?: string; author?: string; files?: FileInfo[]; /** Datos personales que se ocultaron al proveedor, por tipo. */ hidden?: string; hidden_count?: number }
 interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean; assistant?: { id: string; name: string; available: boolean } | null }
 interface Model extends ModelInfo { is_default: boolean }
 
-const me = useSession().me, money = useMoney(), { root, dollars } = money;
+const session = useSession(), me = session.me, money = useMoney(), { root, dollars } = money;
 const conversation = ref<Conv>(), sharing = ref<Conv>(), picking = ref(false);
 const route = useRoute(), router = useRouter();
 const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([]);
@@ -68,6 +69,13 @@ const loaded = ref(false);
 const ready = api<Model[]>("GET", "/models").then((m) => { models.value = m; loaded.value = true; pick(); });
 const chatModels = computed(() => models.value.filter((m) => !m.capabilities.image_output));
 const imageModel = computed(() => models.value.find((m) => m.capabilities.image_output));
+/** Internet se recuerda en la cuenta. Enviar espera a que el cambio quede guardado. */
+let webSaved: Promise<unknown> = Promise.resolve();
+function toggleWeb() {
+  const now = session.me!, webAccess = !now.webAccess;
+  now.webAccess = webAccess;
+  webSaved = webSaved.then(() => api("PATCH", "/me", { webAccess })).catch((e) => { now.webAccess = !webAccess; fail(e); });
+}
 const drawing = ref(false), aspect = ref("");
 /** Las opciones se escriben en el mensaje: se ven en el chat y se conservan al regenerar. */
 const deck = ref(false), deckOptions = ref({ audience: "", slides: "10", tone: "" });
@@ -189,7 +197,8 @@ function listen(id: string) {
   const target = () => messages.value.find((m) => m.id === id);
   const apply = (fn: (m: Msg) => void) => { const m = target(); if (!m) return; const stick = atBottom(); fn(m); if (stick) void toBottom(); };
   // Al reconectar, el servidor reenvía todo lo generado: snapshot reemplaza, delta agrega.
-  es.addEventListener("snapshot", (e) => apply((m) => { m.content = JSON.parse(e.data).text; }));
+  es.addEventListener("snapshot", (e) => apply((m) => { const d = JSON.parse(e.data); m.content = d.text; if (d.steps) m.steps = d.steps; }));
+  es.addEventListener("steps", (e) => apply((m) => { m.steps = JSON.parse(e.data).steps; }));
   es.addEventListener("delta", (e) => apply((m) => { m.content += JSON.parse(e.data).text; }));
   es.addEventListener("done", (e) => { es.close(); apply((m) => Object.assign(m, JSON.parse(e.data))); void loadList().catch(fail); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) error.value = "Se perdió la conexión. Recarga para ver la respuesta."; };
@@ -229,7 +238,7 @@ async function send(content: string | undefined, replaceMessageId?: string, file
 async function submit(choice?: "hide" | "send") {
   if (!draft.value.trim() || waiting.value) return;
   waiting.value = true;
-  try { await Promise.all([ready, uploads]); } catch (e) { fail(e); return; } finally { waiting.value = false; }
+  try { await Promise.all([ready, uploads, webSaved]); } catch (e) { fail(e); return; } finally { waiting.value = false; }
   const text = draft.value.trim();
   if (!text || blocked.value) return;
   if (await send(deck.value ? deckRequest(text) : text, undefined, pending.value.map((f) => f.info!.id), drawing.value, choice, submit)) { deck.value = false; draft.value = ""; pending.value = []; await nextTick(); grow(); }
@@ -329,8 +338,9 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
                 <figcaption class="mt-1 flex flex-wrap gap-1"><a class="link" :href="`/api/files/${f.id}`" :download="f.name">Descargar</a><button v-if="imageModel" type="button" class="link" :disabled="!!live" @click="modify(f)">Modificar</button></figcaption>
                 </template>
               </figure>
+              <Steps v-if="m.steps?.length" :steps="m.steps" :live="m.status === 'streaming'" />
               <div v-if="m.content" class="prose" @click="fileAction($event, m)" v-html="toHtml(m.content, m.status !== 'streaming')" />
-              <p v-else-if="m.status === 'streaming'" class="text-muted">{{ isImage(m.model_id) ? "Creando la imagen…" : "Pensando…" }}</p>
+              <p v-else-if="m.status === 'streaming' && !m.steps?.length" class="text-muted">{{ isImage(m.model_id) ? "Creando la imagen…" : "Pensando…" }}</p>
               <p v-if="m.status === 'error'" class="error mt-2" role="alert">{{ m.error }}</p>
               <p v-if="m.status === 'stopped'" class="mt-2 text-sm text-muted">Respuesta detenida.</p>
               <div v-if="m.status !== 'streaming'" class="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
@@ -376,6 +386,8 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
             <button v-if="chatModels.length" type="button" class="tool" title="Usar una plantilla" aria-label="Plantillas" @click="templating = ''"><Icon name="template" /></button>
             <button v-if="imageModel" type="button" class="tool" title="Crear imagen" aria-label="Crear imagen" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; deck = false; box?.focus()"><Icon name="image" /><span v-if="drawing">Imagen</span></button>
             <button v-if="chatModels.length" type="button" class="tool" title="Crear presentación" aria-label="Crear presentación" :aria-pressed="deck" @click="deck = !deck; drawing = false; box?.focus()"><Icon name="slides" /><span v-if="deck">Presentación</span></button>
+            <button v-if="chatModels.length && !drawing" type="button" class="tool" aria-label="Internet" :aria-pressed="!!session.me?.webAllowed && !!session.me?.webAccess" :disabled="!session.me?.webAllowed"
+              :title="!session.me?.webAllowed ? 'El administrador desactivó la consulta a internet' : `${session.me?.webAccess ? 'Internet activado: el modelo puede' : 'Internet desactivado. Pulsa para que el modelo pueda'} ${session.me?.webSearch ? 'buscar y leer enlaces' : 'leer los enlaces que le des'}.${session.me?.webAccess ? ' Pulsa para desactivarlo.' : ''}`" @click="toggleWeb"><Icon name="globe" /></button>
             <span class="mx-1 h-5 w-px bg-line" />
             <select v-if="drawing" v-model="aspect" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Formato de la imagen"><option v-for="(n, k) in ASPECTS" :key="k" :value="k">{{ n }}</option></select>
             <ModelPicker v-else-if="chatModels.length" v-model="modelId" :models="chatModels" class="min-w-0" />

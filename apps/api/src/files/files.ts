@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import { HttpError } from "../errors.ts";
 import { imageFormat } from "../gateway/images.ts";
 import { estimateTokens } from "../gateway/types.ts";
+import { isTable } from "../tools/tables.ts";
 import type { Extracted } from "./extract-worker.ts";
 
 export const MAX_FILE = 20 * 1024 * 1024;
@@ -35,6 +36,9 @@ function extract(bytes: Uint8Array, format: string): Promise<Extracted> {
   });
 }
 
+/** Página web o PDF de un enlace, leídos en el mismo hilo aislado que los archivos. */
+export const extractPage = (bytes: Uint8Array, format: "page" | "pdf") => extract(bytes, format);
+
 let active = 0;
 /** Valida por contenido, no por la extensión ni por lo que diga el navegador. */
 export async function prepare(rawName: string, bytes: Uint8Array): Promise<Prepared> {
@@ -65,6 +69,8 @@ export async function prepare(rawName: string, bytes: Uint8Array): Promise<Prepa
     return { name, kind: "pdf", format, pages: result.pages, content: "", tokens: (result.pages ?? 1) * PAGE_TOKENS };
   }
   if (!result.text.trim()) throw bad("El archivo no contiene texto para analizar.");
+  // La calculadora lee el original completo: del texto basta una parte para buscar en él y proteger datos.
+  if (result.text.length > MAX_TEXT && isTable(format)) result.text = `${result.text.slice(0, result.text.lastIndexOf("\n", MAX_TEXT - 200))}\n(El archivo tiene más filas. Están completas en la herramienta calcular.)`;
   if (result.text.length > MAX_TEXT) throw bad("El archivo contiene demasiado texto. Divídelo en partes.");
   // PostgreSQL no admite NUL en texto.
   const content = result.text.replaceAll("\u0000", "");

@@ -1,7 +1,14 @@
 export interface Usage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 /** Contenido binario que se carga justo antes de enviarlo. */
 export interface ChatFile { kind: "image" | "pdf"; format: string; tokens: number; load: () => Promise<Uint8Array> }
-export interface ChatMessage { role: "user" | "assistant"; content: string; files?: ChatFile[] }
+export interface ToolSpec { name: string; description: string; schema: Record<string, unknown> }
+export interface ToolCall { id: string; name: string; input: Record<string, unknown> }
+export interface ToolResult { id: string; text: string; error?: boolean }
+export interface ChatMessage {
+  role: "user" | "assistant"; content: string; files?: ChatFile[];
+  /** Respuesta del modelo que pidió herramientas, tal como la entregó el proveedor: hay que devolvérsela intacta. */ raw?: unknown;
+  results?: ToolResult[];
+}
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp";
 export const ASPECTS = ["1:1", "4:3", "3:4", "16:9", "9:16"] as const;
 /** Error cuyo mensaje se puede mostrar tal cual a la persona. */
@@ -25,11 +32,12 @@ export interface ChatRequest {
   temperature?: number;
   /** Marca lo anterior al último mensaje para que el proveedor lo reutilice en el siguiente. */
   cache?: boolean;
+  tools?: ToolSpec[];
   /** Proporción de la imagen que se pide. */
   aspect?: string;
   signal: AbortSignal;
 }
-export type StreamEvent = { type: "delta"; text: string } | { type: "usage"; usage: Usage } | { type: "truncated" } | { type: "image"; bytes: Uint8Array };
+export type StreamEvent = { type: "delta"; text: string } | { type: "usage"; usage: Usage } | { type: "truncated" } | { type: "tools"; calls: ToolCall[]; raw: unknown } | { type: "image"; bytes: Uint8Array };
 export interface ProviderAdapter { stream(req: ChatRequest): AsyncIterable<StreamEvent> }
 
 export interface PriceTier {

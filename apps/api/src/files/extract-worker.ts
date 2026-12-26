@@ -2,7 +2,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { strFromU8, unzipSync } from "fflate";
 
-export interface Extracted { text: string; pages: number | null }
+export interface Extracted { text: string; pages: number | null; title?: string; links?: { text: string; url: string }[] }
 const { bytes, format } = workerData as { bytes: Uint8Array; format: string };
 const MAX_UNZIPPED = 200 * 1024 * 1024;
 
@@ -59,7 +59,28 @@ async function xlsx() {
   return { text: sheets.join("\n\n"), pages: sheets.length };
 }
 
+/** Texto principal de una página web, sin menús ni código. */
+function page(): Extracted {
+  const html = strFromU8(bytes).replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|noscript|svg|template|iframe|select)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const title = decode(/<title[^>]*>([^<]*)/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const body = html.slice(Math.max(0, html.search(/<body\b/i))), lean = body.replace(/<(nav|footer|aside|header|form|button)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const text = (s: string) => decode(s.replace(/\s+/g, " ")
+    .replace(/<h([1-6])\b[^>]*>/gi, (_, n) => `\n\n${"#".repeat(+n)} `).replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/(?:td|th)\s*>/gi, " | ")
+    .replace(/<(?:br|\/p|\/div|\/h[1-6]|\/li|\/tr|\/section|\/article|\/ul|\/ol|\/table|\/blockquote|\/pre|\/dd|\/dt)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, ""))
+    .replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n(?:[-|\s]*\n)+/g, "\n\n").trim();
+  const main = ["main", "article"].map((t) => new RegExp(`<${t}\\b[\\s\\S]*</${t}\\s*>`, "i").exec(lean)?.[0] ?? "").sort((a, b) => b.length - a.length)[0]!;
+  const chosen = [main, lean, body].map(text).find((t, i, all) => t.length >= Math.min(400, all[2]!.length * 0.25)) ?? "";
+  const links = new Map<string, string>();
+  for (const m of (main || lean).matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]{0,400}?)<\/a\s*>/gi)) {
+    const url = decode(m[1] ?? m[2] ?? "").trim(), label = text(m[3]!).replace(/\s+/g, " ").slice(0, 120);
+    if (url && !/^(?:#|javascript:|mailto:|tel:)/i.test(url) && label.length > 3 && !links.has(url)) links.set(url, label);
+    if (links.size >= 300) break;
+  }
+  return { text: chosen, title, pages: null, links: [...links].map(([url, label]) => ({ text: label, url })) };
+}
+
 async function run(): Promise<Extracted> {
+  if (format === "page") return page();
   if (format === "xlsx") return xlsx();
   if (format === "docx") {
     const doc = unzip(/^word\/document\.xml$/)["word/document.xml"];

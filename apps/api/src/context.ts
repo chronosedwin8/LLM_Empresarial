@@ -21,7 +21,7 @@ const RECALL = 1_500;
 const CHUNK = 900;
 
 export interface ContextFile { id: string; name: string; kind: "text" | "image" | "pdf"; format: string; content: string; tokens: number; size_bytes: number; deleted: boolean }
-export interface Row { id: string; seq: number; role: "user" | "assistant"; content: string; files: ContextFile[]; /** Se decidió enviarlo sin ocultar sus datos personales. */ shared?: boolean }
+export interface Row { id: string; seq: number; role: "user" | "assistant"; content: string; files: ContextFile[]; /** Se decidió enviarlo sin ocultar sus datos personales. */ shared?: boolean; steps?: { url?: string; sources?: { url: string }[] }[] | null }
 export interface Built { notes: string; messages: { role: "user" | "assistant"; content: string; files: ContextFile[] }[]; /** Tokens que habría costado enviar todo. */ full: number }
 
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -63,7 +63,7 @@ export function rank(all: Chunk[], question: string, hint = "") {
     return { chunk, score, direct: [...tf.keys()].some((t) => weights.get(t) === 1) };
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
 }
-function take(ranked: ReturnType<typeof rank>, budget: number) {
+export function take(ranked: { chunk: Chunk }[], budget: number) {
   const chosen: Chunk[] = [];
   for (const { chunk } of ranked) { const cost = estimateTokens(chunk.text) + 10; if (cost > budget) continue; budget -= cost; chosen.push(chunk); }
   return chosen.sort((a, b) => a.source - b.source || a.order - b.order);
