@@ -12,7 +12,7 @@ beforeAll(async () => { app = await makeApp(); });
 afterAll(() => app.close());
 
 it("suma por departamento, persona, modelo, día y hora, en la zona horaria de la organización", async () => {
-  const t = await makeTenant(["admin", "member", "member"]);
+  const t = await makeTenant(["root", "member", "member"]);
   const other = await makeTenant();
   const api = await client(app, t.users[0]!.email);
   const dept = (await api("POST", "/admin/departments", { name: "Compras" })).body.id;
@@ -67,7 +67,7 @@ it("reporte: el administrador recibe todo; el responsable, solo su departamento 
   const adapter: ProviderAdapter = { async *stream(r) { calls.push(r); yield { type: "delta", text: r.system === REPORT_PROMPT ? "## Resumen ejecutivo\nCompras concentra el uso de la plataforma en este periodo.\n## Hallazgos\n- Compras es el departamento con mayor uso.\n## Recomendaciones\n- Acompañar a Archivo con una sesión práctica inicial." : "Hola" }; yield { type: "usage", usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 } }; } };
   const own = await makeApp(adapter);
   try {
-    const t = await makeTenant(["admin", "manager", "member", "member"]), [admin, lead, ana, luis] = await Promise.all(t.users.map((u) => client(own, u.email)));
+    const t = await makeTenant(["root", "manager", "member", "member"]), [admin, lead, ana, luis] = await Promise.all(t.users.map((u) => client(own, u.email)));
     const dept = async (name: string, users: number[]) => { const id = (await admin!("POST", "/admin/departments", { name })).body.id; for (const u of users) await admin!("PATCH", `/admin/users/${t.users[u]!.id}`, { departmentIds: [id] }); return id; };
     const compras = await dept("Compras", [1, 2]), archivo = await dept("Archivo", [3]);
     const names = new pg.Client({ connectionString: process.env.TEST_DATABASE_OWNER_URL }); await names.connect();

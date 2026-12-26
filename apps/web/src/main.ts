@@ -3,6 +3,7 @@ import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { loadBrand } from "./brand";
+import { isAdmin } from "./money";
 import { useSession } from "./session";
 import "./style.css";
 
@@ -26,7 +27,7 @@ router.beforeEach(async (to) => {
   if (!s.loaded) await s.load().catch(() => { s.loaded = false; });
   if (to.meta.open) return true;
   if (!s.me) return "/entrar";
-  if (to.meta.admin && s.me.role !== "admin") return "/c";
+  if (to.meta.admin && !isAdmin(s.me.role)) return "/c";
   return true;
 });
 // Solo si había sesión: la comprobación inicial también responde 401 y no debe sacar de una invitación.

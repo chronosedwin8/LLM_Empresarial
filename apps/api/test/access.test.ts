@@ -8,7 +8,7 @@ afterAll(() => app.close());
 const id = "00000000-0000-4000-8000-000000000000";
 
 it("toda ruta de administración rechaza a miembros, responsables y anónimos", async () => {
-  const t = await makeTenant(["admin", "manager", "member"]);
+  const t = await makeTenant(["root", "manager", "member"]);
   const routes = [
     ["GET", "/users"], ["PATCH", `/users/${id}`], ["POST", "/invitations"], ["DELETE", `/invitations/${id}`],
     ["GET", "/departments"], ["POST", "/departments"], ["PATCH", `/departments/${id}`], ["DELETE", `/departments/${id}`],
@@ -46,7 +46,7 @@ it("invitar, aceptar una sola vez, desactivar y perder la sesión", async () => 
 });
 
 it("el consumo visible depende del rol", async () => {
-  const t = await makeTenant(["admin", "manager", "member", "member"]);
+  const t = await makeTenant(["root", "manager", "member", "member"]);
   const [admin, manager, inDept, outside] = await Promise.all(t.users.map((u) => client(app, u.email)));
   const dept = (await admin!("POST", "/admin/departments", { name: "Marketing" })).body;
   for (const u of [t.users[1]!, t.users[2]!]) await admin!("PATCH", `/admin/users/${u.id}`, { departmentIds: [dept.id] });

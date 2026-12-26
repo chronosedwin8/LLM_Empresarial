@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { modelCost, modelReads, modelReasons, type ModelInfo } from "../api";
-import { useSession } from "../session";
-const word = useSession().me?.role === "admin" ? "Costo" : "Consumo";
+import { useMoney } from "../money";
+const { word } = useMoney();
 const props = defineProps<{ models: ModelInfo[] }>();
 const value = defineModel<string>({ required: true });
 const open = ref(false), root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>(), uid = useId();

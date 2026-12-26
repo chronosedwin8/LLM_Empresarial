@@ -11,7 +11,14 @@ import { explain } from "../runs.ts";
 import { IMAGE_OUTPUT, levelOf, modelWithPrices } from "./chat.ts";
 
 const uuid = z.uuid();
+/** Root no se asigna desde la aplicación: solo con `pnpm root:set`. */
 const role = z.enum(["admin", "manager", "member"]);
+const rootOnly = (req: FastifyRequest, message: string) => { if (req.ctx.role !== "root") throw new HttpError(403, "root_only", message); };
+/** Nadie más cambia la cuenta de Root ni sus límites. */
+async function protectRoot(db: Db, req: FastifyRequest, userId: string | null | undefined) {
+  if (req.ctx.role !== "root" && (await db.query("select 1 from memberships where tenant_id=$1 and user_id=$2 and role='root'", [req.ctx.tenantId, userId])).rowCount)
+    throw new HttpError(403, "root_only", "Solo Root puede cambiar su propia cuenta.");
+}
 const conflict = (message: string) => (e: { code?: string }) => { throw e.code === "23505" ? new HttpError(409, "exists", message) : e; };
 
 const limitFields = {
@@ -50,6 +57,7 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
     if (p.id === req.ctx.userId && (b.role || b.disabled !== undefined)) throw new HttpError(400, "self", "No puedes cambiar tu propio rol ni desactivarte.");
     return s.tx(req, async (db) => {
       const { tenantId } = req.ctx;
+      await protectRoot(db, req, p.id);
       const done = await db.query(
         `update memberships set role=coalesce($3,role), disabled_at=case when $4::boolean is null then disabled_at when $4 then now() end
          where tenant_id=$1 and user_id=$2`, [tenantId, p.id, b.role ?? null, b.disabled ?? null]);
@@ -205,6 +213,7 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   const nano = z.number().int().max(1e15);
   app.patch("/settings", (req) => {
     const b = z.object({ maxRequestNano: nano.positive().optional(), queryNano: nano.positive().optional(), /** null = no eliminar */ fileRetentionMonths: z.number().int().min(1).max(120).nullable().optional() }).parse(req.body);
+    if (b.maxRequestNano !== undefined || b.queryNano !== undefined) rootOnly(req, "Solo Root puede cambiar el máximo por mensaje y el valor de la consulta.");
     return s.tx(req, async (db) => {
       await db.query("update tenants set max_request_nano=coalesce($2,max_request_nano), query_nano=coalesce($3,query_nano) where id=$1", [req.ctx.tenantId, b.maxRequestNano ?? null, b.queryNano ?? null]);
       if (b.fileRetentionMonths !== undefined) await db.query("update tenants set file_retention_months=$2 where id=$1", [req.ctx.tenantId, b.fileRetentionMonths]);
@@ -219,12 +228,14 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   })));
   app.put("/budgets", (req) => {
     const b = z.object({ scope: z.enum(["tenant", "department", "user"]), scopeId: uuid.nullish(), period: z.enum(["day", "month"]), limitNano: nano.nonnegative() }).parse(req.body);
+    if (b.scope === "tenant") rootOnly(req, "Solo Root puede cambiar el tope de la organización.");
     return s.tx(req, async (db) => {
       const { tenantId } = req.ctx;
       const scopeId = b.scope === "tenant" ? tenantId : b.scopeId;
       const known = b.scope === "tenant" || (await db.query(
         b.scope === "user" ? "select 1 from memberships where tenant_id=$1 and user_id=$2" : "select 1 from departments where tenant_id=$1 and id=$2", [tenantId, scopeId])).rowCount;
       if (!known) throw notFound();
+      if (b.scope === "user") await protectRoot(db, req, scopeId);
       await db.query(
         `insert into budgets (tenant_id,scope,scope_id,period,limit_nano) values ($1,$2,$3,$4,$5)
          on conflict (tenant_id,scope,scope_id,period) do update set limit_nano=excluded.limit_nano`, [tenantId, b.scope, scopeId, b.period, b.limitNano]);
@@ -235,7 +246,11 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   app.delete("/budgets/:id", async (req, reply) => {
     const p = z.object({ id: uuid }).parse(req.params);
     await s.tx(req, async (db) => {
-      if (!(await db.query("delete from budgets where id=$1", [p.id])).rowCount) throw notFound();
+      const old = (await db.query("select scope, scope_id from budgets where id=$1", [p.id])).rows[0];
+      if (!old) throw notFound();
+      if (old.scope === "tenant") rootOnly(req, "Solo Root puede quitar el tope de la organización.");
+      if (old.scope === "user") await protectRoot(db, req, old.scope_id);
+      await db.query("delete from budgets where id=$1", [p.id]);
       await audit(db, req.ctx, "budget.delete", p.id);
     });
     return reply.code(204).send();

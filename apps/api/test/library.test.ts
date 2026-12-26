@@ -50,7 +50,7 @@ async function team(roles: string[]) {
 }
 
 it("guarda en S3 lo subido y lo generado, por persona y mes, y permite buscar, filtrar y borrar", async () => {
-  const { people: [a, b], tenantId } = await team(["admin", "member"]);
+  const { people: [a, b], tenantId } = await team(["root", "member"]);
   const notes = await a!.upload("acta.txt", Buffer.from("Reunión de transporte"));
   await a!.upload("logo.png", Buffer.from(samplePng(8, 8)));
   const id = (await a!.api("POST", "/conversations")).body.id;
@@ -85,7 +85,7 @@ it("guarda en S3 lo subido y lo generado, por persona y mes, y permite buscar, f
 });
 
 it("comparte chats y archivos solo dentro del departamento, y ambos pueden usarlos", async () => {
-  const { people, admin, dept } = await team(["admin", "member", "member", "member"]);
+  const { people, admin, dept } = await team(["root", "member", "member", "member"]);
   const [, ana, luis, eva] = people as [any, any, any, any];
   const compras = await dept("Compras", ana, luis);
   await dept("Finanzas", eva);
@@ -136,7 +136,7 @@ it("comparte chats y archivos solo dentro del departamento, y ambos pueden usarl
 });
 
 it("elimina lo vencido según la política del administrador", async () => {
-  const { people: [admin, user], tenantId } = await team(["admin", "member"]);
+  const { people: [admin, user], tenantId } = await team(["root", "member"]);
   const [old, recent] = [await user!.upload("viejo.txt", Buffer.from("a")), await user!.upload("nuevo.txt", Buffer.from("b"))];
   await age(tenantId, user!.id, old.id, 7);
   const run = () => maintain(app.services.pool, app.services.files, app.services.brand, (e) => { throw e; });

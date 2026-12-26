@@ -34,10 +34,10 @@ if (!(await db.query("select 1 from tenants")).rowCount) {
   const tenant = (await db.query("insert into tenants (name) values ($1) returning id", [env("ORG_NAME")])).rows[0].id;
   await db.query("select set_config('app.tenant_id',$1,true), set_config('app.secret',$2,true)", [tenant, email]);
   const user = (await db.query("insert into users (email,name,password_hash) values ($1,'Administrador',$2) returning id", [email, await hashPassword(env("ADMIN_PASSWORD"))])).rows[0].id;
-  await db.query("insert into memberships (tenant_id,user_id,role) values ($1,$2,'admin')", [tenant, user]);
+  await db.query("insert into memberships (tenant_id,user_id,role) values ($1,$2,'root')", [tenant, user]);
   await db.query("insert into tenant_models (tenant_id,model_id,enabled,is_default) values ($1,'nova-2-lite',true,true)", [tenant]);
   await db.query("insert into budgets (tenant_id,scope,scope_id,period,limit_nano) values ($1,'tenant',$1,'month',$2)", [tenant, 20_000_000_000]);
-  console.log("Organización creada. Administrador:", email);
+  console.log("Organización creada. Root:", email);
 }
 await db.query("commit");
 await db.end();

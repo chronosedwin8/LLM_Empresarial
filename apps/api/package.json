@@ -6,6 +6,7 @@
     "dev": "node --watch --env-file=../../.env src/server.ts",
     "start": "node --env-file=../../.env src/server.ts",
     "db:setup": "node --env-file=../../.env scripts/setup-db.ts",
+    "root:set": "node --env-file=../../.env scripts/set-root.ts",
     "db:migrate": "node --env-file=../../.env scripts/migrate.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

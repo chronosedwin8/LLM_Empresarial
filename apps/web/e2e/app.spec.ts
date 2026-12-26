@@ -133,7 +133,7 @@ test("móvil en tema oscuro: menú y ausencia de desborde", async ({ browser }) 
 });
 
 test("adjuntar archivos y limitar a una persona desde administración", async ({ page, browser }) => {
-  const t = await makeTenant(["admin", "member"]);
+  const t = await makeTenant(["root", "member"]);
   await login(page, t.users[0]!.email);
   await page.getByLabel("Elegir archivos").setInputFiles([
     { name: "gastos.csv", mimeType: "text/csv", buffer: Buffer.from("area;valor\nPreescolar;1500") },
@@ -177,7 +177,7 @@ test("adjuntar archivos y limitar a una persona desde administración", async ({
 });
 
 test("los modelos de un departamento llegan a sus miembros", async ({ page, browser }) => {
-  const t = await makeTenant(["admin", "member"]);
+  const t = await makeTenant(["root", "member"]);
   await login(page, t.users[0]!.email);
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Modelos" }).click();
@@ -246,7 +246,7 @@ test("creaciones: ver una página aislada, su código y descargar archivos", asy
 });
 
 test("estadísticas: filtros, gráfico, medida y archivo para Excel", async ({ page }) => {
-  const t = await makeTenant(["admin", "member"]);
+  const t = await makeTenant(["root", "member"]);
   await login(page, t.users[0]!.email);
   await compose(page, "Hola");
   await expect(page.getByText(/USD .*\(simulado\)/)).toBeVisible();
@@ -260,7 +260,7 @@ test("estadísticas: filtros, gráfico, medida y archivo para Excel", async ({ p
   const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Descargar por usuario para Excel" }).click()]);
   const csv = await readFile(await file.path(), "utf8");
   expect(csv.startsWith('\uFEFF"usuario";"Último uso"')).toBe(true);
-  expect(csv).toMatch(/"admin";.*;1;1;0,\d+;0,\d+/);
+  expect(csv).toMatch(/"root";.*;1;1;0,\d+;0,\d+/);
   await page.getByLabel("Usuario", { exact: true }).selectOption({ label: "member" });
   await expect(page.getByText("Sin consumo en este periodo.").first()).toBeVisible();
 });
@@ -380,7 +380,7 @@ test("biblioteca: reutilizar, buscar, eliminar y conservar según la política",
 });
 
 test("compartir un chat: ambos lo ven y lo continúan", async ({ page, browser }) => {
-  const t = await makeTenant(["admin", "member"]);
+  const t = await makeTenant(["root", "member"]);
   await login(page, t.users[0]!.email);
   const headers = { origin: "http://localhost:3100" };
   const dept = (await (await page.request.post("/api/admin/departments", { data: { name: "Compras" }, headers })).json()).id;
@@ -396,7 +396,7 @@ test("compartir un chat: ambos lo ven y lo continúan", async ({ page, browser }
   const mate = await (await browser.newContext()).newPage();
   await login(mate, t.users[1]!.email);
   await mate.getByRole("link", { name: /Cotización/ }).click();
-  await expect(mate.getByText("Conversación de admin.")).toBeVisible();
+  await expect(mate.getByText("Conversación de root.")).toBeVisible();
   await expect(mate.getByRole("button", { name: "Ver saludo.html" })).toBeVisible();
   await expect(mate.getByRole("button", { name: /^(Compartir|Renombrar|Eliminar|Editar)$/ })).toHaveCount(0);
   await compose(mate, "Agrega carpetas");
@@ -464,7 +464,7 @@ test("presentaciones: pedirla, presentarla, responder y descargarla sin conexió
 });
 
 test("reporte de uso: el administrador y el responsable lo generan; los demás no", async ({ page, browser }) => {
-  const t = await makeTenant(["admin", "manager", "member"]);
+  const t = await makeTenant(["root", "manager", "member"]);
   await login(page, t.users[0]!.email);
   await compose(page, "Resume el informe");
   await expect(page.getByRole("button", { name: "Regenerar" })).toBeVisible();
@@ -495,4 +495,50 @@ test("reporte de uso: el administrador y el responsable lo generan; los demás n
   await person.goto("/consumo");
   await expect(person.getByRole("heading", { name: "Consumo" })).toBeVisible();
   await expect(person.getByRole("button", { name: "Generar reporte" })).toHaveCount(0);
+});
+
+test("Root elige dólares o consultas; un administrador solo ve consultas", async ({ page, browser }) => {
+  const t = await makeTenant(["root", "admin", "member"]);
+  await login(page, t.users[0]!.email);
+  await compose(page, "Hola");
+  await expect(page.getByText(/USD .*\(simulado\)/)).toBeVisible();
+  await page.getByLabel("Ver el consumo en").selectOption("queries");
+  await expect(page.getByText(/consultas? \(simulado\)/)).toBeVisible();
+  await page.getByRole("link", { name: "Estadísticas" }).click();
+  await expect(page.getByRole("group", { name: /^Consultas por día/ })).toBeVisible();
+  await page.getByLabel("Ver el consumo en").selectOption("usd");
+  await expect(page.getByRole("group", { name: /^Costo por día/ })).toBeVisible();
+
+  const other = await (await browser.newContext()).newPage();
+  await login(other, t.users[1]!.email);
+  await compose(other, "Hola");
+  await expect(other.getByText(/consultas? \(simulado\)/)).toBeVisible();
+  const clean = async () => expect(await other.locator("body").innerText()).not.toMatch(/USD|dólar|token/i);
+  await clean();
+  await other.getByRole("link", { name: "Estadísticas" }).click();
+  await expect(other.getByRole("group", { name: /^Consultas por día/ })).toBeVisible();
+  await clean(); await shot(other, "admin-estadisticas");
+  await other.getByRole("link", { name: "Consumo" }).click();
+  await expect(other.getByRole("cell", { name: "root" })).toBeVisible();
+  await clean();
+  await other.getByRole("link", { name: "Administración" }).click();
+  await expect(other.getByLabel("Rol de root")).toBeDisabled();
+  await other.getByRole("button", { name: "Límites de member" }).click();
+  await other.getByLabel("Limitar").check();
+  await other.getByLabel("Límite mensual en consultas").fill("300");
+  await other.getByRole("button", { name: "Guardar límites" }).click();
+  await expect(other.getByText("de 300 consultas")).toBeVisible();
+  await clean(); await shot(other, "admin-usuarios");
+  for (const tab of ["Departamentos", "Modelos", "Presupuestos", "Archivos", "Auditoría"]) {
+    await other.getByRole("tab", { name: tab }).click();
+    await other.waitForTimeout(300);
+    await clean(); await shot(other, `admin-${tab.toLowerCase()}`);
+  }
+  await other.getByRole("button", { name: /^Mi cuenta/ }).click();
+  await other.getByLabel("Contraseña actual").fill("equivocada");
+  await other.getByLabel("Contraseña nueva", { exact: true }).fill("nueva-clave-larga-1");
+  await other.getByLabel("Repite la contraseña nueva").fill("nueva-clave-larga-1");
+  await other.getByRole("button", { name: "Cambiar contraseña" }).click();
+  await expect(other.getByRole("alert")).toContainText("La contraseña actual no es correcta.");
+  await shot(other, "cuenta");
 });

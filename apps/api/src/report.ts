@@ -8,7 +8,7 @@ import type { Stats } from "./stats.ts";
  * Reporte de uso. Las cifras, tablas y gráficos salen siempre de la base de datos; un modelo solo redacta el análisis,
  * a partir de totales por departamento y sin nombres de personas.
  */
-export interface ReportOptions { stats: Stats; from: string; to: string; org: string; scope: string; author: string; /** Importes: solo para el administrador. */ money: boolean; brand: Brand; analysis?: { text: string; model: string } }
+export interface ReportOptions { stats: Stats; from: string; to: string; org: string; scope: string; author: string; /** Importes: solo para Root. */ money: boolean; brand: Brand; analysis?: { text: string; model: string } }
 
 const int = (n: number) => n.toLocaleString("es-CO", { maximumFractionDigits: 0 });
 const dec = (n: number, d = 1) => n.toLocaleString("es-CO", { maximumFractionDigits: d });

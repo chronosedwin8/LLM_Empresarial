@@ -22,9 +22,9 @@ export const IMAGE_OUTPUT = IMAGE_TOKENS + 280;
 /** Una imagen cuesta varias consultas, aunque use pocos tokens. */
 export const levelOf = (c: Capabilities, outputNano?: number | null) => (c.image_output ? "alto" : costLevel(outputNano));
 const slug = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50).replace(/^-|-$/g, "") || "imagen";
-/** Quien no administra recibe consultas; nunca importes ni tokens, que permitirían deducirlos. */
+/** Quien no es Root recibe consultas; nunca importes ni tokens, que permitirían deducirlos. */
 function present(ctx: Ctx, m: any) {
-  if (ctx.role === "admin" || !m) return m;
+  if (ctx.role === "root" || !m) return m;
   const { cost_nano, input_tokens: _, output_tokens: __, cache_read_tokens: ___, context: ____, ...rest } = m;
   return { ...rest, queries: cost_nano === null ? null : toQueries(cost_nano, ctx.queryNano) };
 }

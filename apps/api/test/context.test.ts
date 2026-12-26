@@ -106,7 +106,7 @@ beforeAll(async () => { app = await makeApp(adapter); });
 afterAll(() => app.close());
 
 it("resume en segundo plano, cobra el resumen sin contarlo como consulta y lo rehace al editar", async () => {
-  const t = await makeTenant(["admin", "member"]);
+  const t = await makeTenant(["root", "member"]);
   const [admin, user] = [await client(app, t.users[0]!.email), await client(app, t.users[1]!.email)];
   const id = (await user("POST", "/conversations")).body.id;
   const send = async (text: string, extra = {}) => {

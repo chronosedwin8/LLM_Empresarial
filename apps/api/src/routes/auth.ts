@@ -9,6 +9,25 @@ const DAYS = 14;
 export const password = z.string().min(12, "La contraseña debe tener al menos 12 caracteres.").max(200);
 const email = z.string().trim().toLowerCase().pipe(z.email("Correo no válido."));
 
+/** Cambia la contraseña propia y cierra las demás sesiones. */
+export function accountRoutes(app: FastifyInstance, s: Services) {
+  const limiter = new AttemptLimiter();
+  app.post("/me/password", async (req) => {
+    const b = z.object({ current: z.string().max(200), next: password }).parse(req.body), { userId, tenantId, tokenHash } = req.ctx;
+    if (limiter.blocked(userId)) throw new HttpError(429, "too_many", "Demasiados intentos. Espera unos minutos.");
+    const stored = await s.tx(req, async (db) => (await db.query("select password_hash from users where id=$1", [userId])).rows[0]?.password_hash);
+    if (!(await verifyPassword(b.current, stored))) { limiter.fail(userId); throw new HttpError(400, "bad_credentials", "La contraseña actual no es correcta."); }
+    const hash = await hashPassword(b.next);
+    await s.tx(req, async (db) => {
+      await db.query("update users set password_hash=$2 where id=$1", [userId, hash]);
+      await db.query("delete from sessions where user_id=$1 and token_hash<>$2", [userId, tokenHash]);
+      await audit(db, { tenantId, userId }, "auth.password");
+    });
+    limiter.clear(userId);
+    return { ok: true };
+  });
+}
+
 export function authRoutes(app: FastifyInstance, s: Services) {
   const limiter = new AttemptLimiter();
   const byIp = new AttemptLimiter(50);

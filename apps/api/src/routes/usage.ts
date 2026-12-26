@@ -2,14 +2,16 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Services } from "../app.ts";
 import { budgetStatus } from "../budget.ts";
+import { moneyOut } from "../money.ts";
 import { toQueries } from "../gateway/types.ts";
 
-/** Miembro: lo propio. Responsable: sus departamentos. Administrador: todo, y el único que recibe importes y tokens. */
+/** Miembro: lo propio. Responsable: sus departamentos. Administrador: todo, en consultas. Root: también importes y tokens. */
 export function usageRoutes(app: FastifyInstance, s: Services) {
   app.get("/usage", (req) => {
     const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(req.query);
     const { role, userId, tenantId, departmentIds } = req.ctx;
-    const args = [days, s.simulated, role, userId, departmentIds];
+    const all = role === "admin" || role === "root";
+    const args = [days, s.simulated, all ? "admin" : role, userId, departmentIds];
     const where = `l.created_at > now() - make_interval(days => $1) and l.simulated = $2 and l.status <> 'released'
       and ($3 = 'admin' or l.user_id = $4 or ($3 = 'manager' and l.department_id = any($5::uuid[])))`;
     const sums = `count(*) filter (where l.purpose='chat')::int as requests, coalesce(sum(l.cost_nano),0)::bigint as cost_nano,
@@ -23,9 +25,9 @@ export function usageRoutes(app: FastifyInstance, s: Services) {
         byModel: await group("m.display_name", "join models m on m.id=l.model_id"),
         byUser: await group("coalesce(u.name,'Usuario eliminado')", "left join users u on u.id=l.user_id"),
         byDepartment: await group("coalesce(d.name,'Sin departamento')", "left join departments d on d.id=l.department_id"),
-        budgets: await budgetStatus(db, s.simulated, role === "admin" ? undefined : { tenantId, userId, departmentId: departmentIds[0] ?? null }),
+        budgets: await budgetStatus(db, s.simulated, all ? undefined : { tenantId, userId, departmentId: departmentIds[0] ?? null }),
       };
-      if (role === "admin") return full;
+      if (all) return moneyOut(req.ctx, full);
       const q = (nano: number) => toQueries(nano, req.ctx.queryNano);
       const row = (r: { label?: string; requests: number; cost_nano: number }) => ({ label: r.label, requests: r.requests, queries: q(r.cost_nano) });
       return {

@@ -16,7 +16,7 @@ export const makeApp = (adapter: ProviderAdapter = new SimulatedAdapter(0), mode
     { adapterFor: () => adapter, logger: false });
 export type App = Awaited<ReturnType<typeof makeApp>>;
 
-export async function makeTenant(roles: string[] = ["admin"]) {
+export async function makeTenant(roles: string[] = ["root"]) {
   const db = new pg.Client({ connectionString: process.env.TEST_DATABASE_OWNER_URL });
   await db.connect();
   try {

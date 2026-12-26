@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "pnpm --parallel -r dev",
     "db:setup": "pnpm --filter api db:setup",
+    "root:set": "pnpm --filter api root:set",
     "db:migrate": "pnpm --filter api db:migrate",
     "test": "pnpm --filter api test",
     "test:e2e": "pnpm build && pnpm --filter web test:e2e",

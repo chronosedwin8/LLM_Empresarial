@@ -17,7 +17,7 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 
-async function start(roles = ["admin"]) {
+async function start(roles = ["root"]) {
   const t = await makeTenant(roles);
   const api = await client(app, t.users[0]!.email);
   expect((await api("PATCH", "/admin/models/gemini-image", { enabled: true })).status).toBe(200);
@@ -59,7 +59,7 @@ it("un bloqueo del proveedor se explica y no se cobra", async () => {
 });
 
 it("respeta presupuestos y permisos, y no puede ser el predeterminado", async () => {
-  const { api, send, users, tenantId } = await start(["admin", "member"]);
+  const { api, send, users, tenantId } = await start(["root", "member"]);
   expect((await api("PATCH", "/admin/models/gemini-image", { isDefault: true })).status).toBe(400);
   const member = await client(app, users[1]!.email);
   const id = (await member("POST", "/conversations")).body.id;

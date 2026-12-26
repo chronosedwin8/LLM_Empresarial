@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { api, ApiError, carried, int, levelName, queries, size, upload, usd, type FileInfo, type Level, type ModelInfo } from "../api";
+import { api, ApiError, carried, int, levelName, size, upload, type FileInfo, type Level, type ModelInfo } from "../api";
 import { brand, art } from "../brand";
 import ExportMenu from "../components/ExportMenu.vue";
 import FilePicker from "../components/FilePicker.vue";
@@ -10,13 +10,14 @@ import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
 import ShareDialog from "../components/ShareDialog.vue";
 import { extract, save, slidesHtml, slidesPptx, toHtml, type Creation } from "../creations";
+import { count, useMoney } from "../money";
 import { useSession } from "../session";
 
 interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[] }
 interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean }
 interface Model extends ModelInfo { is_default: boolean }
 
-const me = useSession().me, admin = me?.role === "admin";
+const me = useSession().me, money = useMoney(), { root, dollars } = money;
 const conversation = ref<Conv>(), sharing = ref<Conv>(), picking = ref(false);
 const route = useRoute(), router = useRouter();
 const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([]);
@@ -52,7 +53,7 @@ async function fileAction(e: MouseEvent, m: Msg) {
 const tokensOf = (m: Msg) => [`${int(m.input_tokens ?? 0)} tokens de entrada${m.cache_read_tokens ? ` (${int(m.cache_read_tokens)} reutilizados a menor precio)` : ""}, ${int(m.output_tokens ?? 0)} de salida.`,
   m.context && m.context.full > m.context.sent * 1.05 ? `Se envió cerca del ${Math.max(1, Math.round((m.context.sent / m.context.full) * 100))} % de lo que ocupa todo el historial.` : ""].join(" ").trim();
 /** El detalle técnico solo le llega al administrador. */
-const spent = (m: Msg) => `${admin ? usd(m.cost_nano ?? 0) : `${queries(m.queries ?? 0)} ${m.queries && m.queries >= 0.95 && m.queries < 1.05 ? "consulta" : "consultas"}`}${m.estimated ? " estimado" : ""}${m.simulated ? " (simulado)" : ""}`;
+const spent = (m: Msg) => `${root ? money.show(m.cost_nano ?? 0) : count(m.queries ?? 0)}${m.estimated ? " estimado" : ""}${m.simulated ? " (simulado)" : ""}`;
 
 const loaded = ref(false);
 /** Enviar espera a que carguen los modelos, para no perder un Enter temprano. */
@@ -271,7 +272,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
         <div class="mx-auto max-w-3xl space-y-6 px-4 py-6">
           <div v-if="!messages.length" class="pt-[18vh] text-center">
             <h1 class="text-3xl font-bold">¿En qué trabajamos?</h1>
-            <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ admin ? "su costo" : "cuántas consultas usó" }}.</p>
+            <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ dollars ? "su costo" : "cuántas consultas usó" }}.</p>
           </div>
           <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role !== 'user' ? 'Asistente' : m.user_id === me?.userId ? 'Tú' : m.author">
             <div v-if="m.role === 'user'" class="ml-auto w-fit max-w-[85%]" :class="{ '!w-full': editing === m.id }">
@@ -311,7 +312,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
                 <ExportMenu v-if="m.content && !live && !m.content.includes('```presentacion')" :source="{ messageId: m.id }" :sheet="/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|[\s:|-]*$/m.test(m.content)" @fail="error = $event" />
                 <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
                 <span class="ml-1">{{ modelName(m.model_id) }}</span>
-                <span v-if="m.usage_status" :title="admin ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
+                <span v-if="m.usage_status" :title="root ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
               </div>
             </div>
           </article>

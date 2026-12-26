@@ -2,8 +2,9 @@
 import { computed, ref, watch } from "vue";
 import { api, date, int, modelCost, modelReads, size, usd } from "../api";
 import LimitsForm, { type Limits } from "../components/LimitsForm.vue";
+import { useMoney } from "../money";
 import { useSession } from "../session";
-const me = useSession().me!;
+const me = useSession().me!, money = useMoney(), { root, dollars, unitName } = money;
 const tabs = ["Usuarios", "Departamentos", "Modelos", "Presupuestos", "Archivos", "Auditoría"] as const;
 const find = ref("");
 const plainText = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -20,9 +21,11 @@ const expired = computed(() => total(keep.value === null ? [] : storage.value?.a
 const saveKeep = () => run(async () => { await api("PATCH", "/admin/settings", { fileRetentionMonths: keep.value }); notice.value = "Conservación de archivos guardada."; });
 const maxRequest = ref(0), queryUsd = ref(0);
 const roles: Record<string, string> = { admin: "Administrador", manager: "Responsable", member: "Miembro" };
+/** Root no se asigna desde aquí y solo Root cambia su propia cuenta. */
+const locked = (u: any) => u.role === "root" && !root;
 const scopes: Record<string, string> = { tenant: "Organización", department: "Departamento", user: "Usuario" };
 const actions: Record<string, string> = {
-  "auth.login": "Inició sesión", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
+  "auth.login": "Inició sesión", "auth.password": "Cambió su contraseña", "root.set": "Se configuró Root", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
   "department.create": "Creó departamento", "department.rename": "Renombró departamento", "department.update": "Cambió departamento", "model.test": "Comprobó modelo", "department.delete": "Eliminó departamento", "model.update": "Cambió modelo",
   "budget.set": "Fijó presupuesto", "budget.delete": "Eliminó presupuesto", "settings.update": "Cambió ajustes", "conversation.delete": "Eliminó conversación",
   "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos", "report.create": "Generó un reporte de uso",
@@ -75,13 +78,13 @@ const testModel = (m: any) => onModel(m, async () => {
   notice.value = `${m.display_name} respondió correctamente.`;
 });
 
-const budget = ref({ scope: "tenant", scopeId: "", period: "month", limit: 20 });
-const targets = computed(() => (budget.value.scope === "user" ? users.value : departments.value));
+const budget = ref({ scope: root ? "tenant" : "department", scopeId: "", period: "month", limit: dollars.value ? 20 : 1000 });
+const targets = computed(() => (budget.value.scope === "user" ? users.value.filter((u) => !locked(u)) : departments.value));
 watch(() => budget.value.scope, () => { budget.value.scopeId = ""; });
 const nano = (v: number) => Math.round(v * 1e9);
-const saveBudget = () => run(() => api("PUT", "/admin/budgets", { scope: budget.value.scope, scopeId: budget.value.scopeId || null, period: budget.value.period, limitNano: nano(budget.value.limit) }));
+const saveBudget = () => run(() => api("PUT", "/admin/budgets", { scope: budget.value.scope, scopeId: budget.value.scopeId || null, period: budget.value.period, limitNano: money.fromInput(budget.value.limit) }));
 const saveMax = () => run(async () => { await api("PATCH", "/admin/settings", { maxRequestNano: nano(maxRequest.value) }); notice.value = "Límite guardado."; });
-const saveQuery = () => run(async () => { await api("PATCH", "/admin/settings", { queryNano: nano(queryUsd.value) }); notice.value = "Valor de la consulta guardado."; });
+const saveQuery = () => run(async () => { await api("PATCH", "/admin/settings", { queryNano: nano(queryUsd.value) }); me.queryNano = nano(queryUsd.value); notice.value = "Valor de la consulta guardado."; });
 const targetName = (b: any) => (b.scope === "tenant" ? me.org : (b.scope === "user" ? users.value : departments.value).find((x) => x.id === b.scope_id)?.name ?? "");
 const val = (e: Event) => (e.target as HTMLInputElement).value;
 const checked = (e: Event) => (e.target as HTMLInputElement).checked;
@@ -108,11 +111,11 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
       <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Usuario</th><th>Rol</th><th>Departamentos</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
         <template v-for="u in shownUsers" :key="u.id"><tr :class="{ 'opacity-60': u.disabled_at }">
           <td><div>{{ u.name }}</div><div class="text-muted">{{ u.email }}</div></td>
-          <td><select class="field !w-auto" :value="u.role" :disabled="u.id === me.userId" :aria-label="`Rol de ${u.name}`" @change="patchUser(u.id, { role: val($event) })"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option></select></td>
-          <td><details v-if="departments.length" class="min-w-44"><summary class="cursor-pointer" :aria-label="`Departamentos de ${u.name}`">{{ departments.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name).join(", ") || "Ninguno" }}</summary><div class="mt-2 grid gap-1"><label v-for="d in departments" :key="d.id" class="inline-flex items-center gap-1.5"><input type="checkbox" :checked="u.department_ids.includes(d.id)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label></div></details><span v-else class="text-muted">Crea uno primero</span></td>
-          <td class="num whitespace-nowrap">{{ usd(u.month_spent_nano) }}<div class="text-muted">{{ u.month_limit_nano === null ? "sin límite" : `de ${usd(u.month_limit_nano)}` }}</div></td>
+          <td><select class="field !w-auto" :value="u.role" :disabled="u.id === me.userId || u.role === 'root'" :aria-label="`Rol de ${u.name}`" @change="patchUser(u.id, { role: val($event) })"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option><option v-if="u.role === 'root'" value="root">Root</option></select></td>
+          <td><details v-if="departments.length" class="min-w-44"><summary class="cursor-pointer" :aria-label="`Departamentos de ${u.name}`">{{ departments.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name).join(", ") || "Ninguno" }}</summary><div class="mt-2 grid gap-1"><label v-for="d in departments" :key="d.id" class="inline-flex items-center gap-1.5"><input type="checkbox" :checked="u.department_ids.includes(d.id)" :disabled="locked(u)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label></div></details><span v-else class="text-muted">Crea uno primero</span></td>
+          <td class="num whitespace-nowrap">{{ money.show(u.month_spent_nano) }}<div class="text-muted">{{ u.month_limit_nano === null ? "sin límite" : `de ${money.show(u.month_limit_nano)}` }}</div></td>
           <td class="max-w-56">{{ access(u) }}<div class="text-muted">{{ u.allowed_models ? "lista propia" : u.department_ids.length ? "según departamento" : "" }}</div></td>
-          <td class="num whitespace-nowrap"><button class="link" :aria-expanded="managing === u.id" :aria-label="`Límites de ${u.name}`" @click="manage(u.id)">Límites</button><button v-if="u.id !== me.userId" class="link" @click="patchUser(u.id, { disabled: !u.disabled_at })">{{ u.disabled_at ? "Reactivar" : "Desactivar" }}</button></td>
+          <td class="num whitespace-nowrap"><button v-if="!locked(u)" class="link" :aria-expanded="managing === u.id" :aria-label="`Límites de ${u.name}`" @click="manage(u.id)">Límites</button><button v-if="u.id !== me.userId && u.role !== 'root'" class="link" @click="patchUser(u.id, { disabled: !u.disabled_at })">{{ u.disabled_at ? "Reactivar" : "Desactivar" }}</button></td>
         </tr>
         <tr v-if="managing === u.id"><td colspan="6" class="bg-bg">
           <LimitsForm :month-limit-nano="u.month_limit_nano" :allowed-models="u.allowed_models" :models="enabledModels" inherit-label="Según su departamento"
@@ -125,7 +128,7 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
       <form class="card flex items-end gap-3 p-4" @submit.prevent="addDept"><div class="flex-1"><label class="label" for="nd">Nuevo departamento</label><input id="nd" v-model="newDept" class="field" required maxlength="80" /></div><button class="btn btn-main !py-2">Crear</button></form>
       <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Nombre</th><th class="num">Miembros</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
         <template v-for="d in departments" :key="d.id"><tr><td><input class="field" :value="d.name" maxlength="80" :aria-label="`Nombre de ${d.name}`" @change="run(() => api('PATCH', `/admin/departments/${d.id}`, { name: val($event) }))" /></td><td class="num">{{ d.members }}</td>
-          <td class="num whitespace-nowrap">{{ usd(d.month_spent_nano) }}<div class="text-muted">{{ d.month_limit_nano === null ? "sin límite" : `de ${usd(d.month_limit_nano)}` }}</div></td>
+          <td class="num whitespace-nowrap">{{ money.show(d.month_spent_nano) }}<div class="text-muted">{{ d.month_limit_nano === null ? "sin límite" : `de ${money.show(d.month_limit_nano)}` }}</div></td>
           <td class="max-w-72">{{ d.allowed_models ? modelNames(d.allowed_models) : "Todos los habilitados" }}</td>
           <td class="num whitespace-nowrap"><button class="link" :aria-expanded="managing === d.id" :aria-label="`Límites de ${d.name}`" @click="manage(d.id)">Límites</button><button class="link" :class="{ '!text-danger': confirmDept === d.id }" @click="dropDept(d.id)" @blur="confirmDept = ''">{{ confirmDept === d.id ? "¿Eliminar?" : "Eliminar" }}</button></td></tr>
         <tr v-if="managing === d.id"><td colspan="5" class="bg-bg">
@@ -134,11 +137,11 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
         <tr v-if="!departments.length"><td colspan="5" class="text-muted">Aún no hay departamentos.</td></tr></tbody></table></div>
     </template>
 
-    <p v-if="tab === 'Modelos'" class="text-sm text-muted">Habilitar un modelo lo comprueba primero con un mensaje mínimo, que se cobra como consumo. El de imágenes crea una de prueba, de unos USD 0,03. Quién puede usarlo se define en Usuarios y Departamentos.</p>
-    <div v-if="tab === 'Modelos'" class="card overflow-x-auto"><table class="table"><thead><tr><th>Modelo</th><th>USD por millón (entrada / salida)</th><th>Acceso</th><th>Habilitado</th><th>Predeterminado</th></tr></thead><tbody>
+    <p v-if="tab === 'Modelos'" class="text-sm text-muted">Habilitar un modelo lo comprueba primero con un mensaje mínimo, que se cobra como consumo. El de imágenes crea una de prueba{{ dollars ? ", de unos USD 0,03" : "" }}. Quién puede usarlo se define en Usuarios y Departamentos.</p>
+    <div v-if="tab === 'Modelos'" class="card overflow-x-auto"><table class="table"><thead><tr><th>Modelo</th><th v-if="dollars">USD por millón (entrada / salida)</th><th>Acceso</th><th>Habilitado</th><th>Predeterminado</th></tr></thead><tbody>
       <tr v-for="m in models" :key="m.id">
-        <td><div class="font-medium">{{ m.display_name }}</div><div class="text-muted">{{ m.description }}</div><div class="text-xs text-muted">{{ modelReads(m) }}. {{ modelCost(m.cost_level) }}.</div><div v-if="m.notes" class="mt-1 text-xs text-muted">{{ m.notes }}</div></td>
-        <td class="tabular-nums"><div v-if="m.capabilities.image_output">Unos {{ usd(m.prices![0]!.output_nano * 1120) }} por imagen</div><div v-for="p in m.capabilities.image_output ? [] : m.prices ?? []" :key="p.min_input_tokens" :title="p.source">{{ (p.input_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }} / {{ (p.output_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }}<span v-if="p.min_input_tokens" class="text-muted"> desde {{ p.min_input_tokens.toLocaleString("es-CO") }} tokens</span></div><span v-if="!m.prices" class="text-muted">Sin precio verificado</span></td>
+        <td><div class="font-medium">{{ m.display_name }}</div><div class="text-muted">{{ m.description }}</div><div class="text-xs text-muted">{{ modelReads(m) }}. {{ modelCost(m.cost_level, money.word.value) }}.</div><div v-if="m.notes" class="mt-1 text-xs text-muted">{{ m.notes }}</div></td>
+        <td v-if="dollars" class="tabular-nums"><div v-if="m.capabilities.image_output">Unos {{ usd(m.prices![0]!.output_nano * 1120) }} por imagen</div><div v-for="p in m.capabilities.image_output ? [] : m.prices ?? []" :key="p.min_input_tokens" :title="p.source">{{ (p.input_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }} / {{ (p.output_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }}<span v-if="p.min_input_tokens" class="text-muted"> desde {{ p.min_input_tokens.toLocaleString("es-CO") }} tokens</span></div><span v-if="!m.prices" class="text-muted">Sin precio verificado</span></td>
         <td class="max-w-52"><span v-if="testing === m.id" class="text-muted">Comprobando…</span>
           <template v-else><span v-if="m.test_error" class="text-danger">{{ m.test_error }}</span><span v-else>{{ m.tested_at ? "Disponible" : "Sin comprobar" }}</span>
             <button class="link block !px-0" :disabled="!m.prices || !!testing" :aria-label="`Comprobar ${m.display_name}`" @click="testModel(m)">Comprobar</button></template></td>
@@ -148,18 +151,18 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
 
     <template v-if="tab === 'Presupuestos'">
       <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveBudget">
-        <div><label class="label" for="bs">Aplica a</label><select id="bs" v-model="budget.scope" class="field"><option v-for="(n, k) in scopes" :key="k" :value="k">{{ n }}</option></select></div>
+        <div><label class="label" for="bs">Aplica a</label><select id="bs" v-model="budget.scope" class="field"><template v-for="(n, k) in scopes" :key="k"><option v-if="root || k !== 'tenant'" :value="k">{{ n }}</option></template></select></div>
         <div v-if="budget.scope !== 'tenant'"><label class="label" for="bt">{{ scopes[budget.scope] }}</label><select id="bt" v-model="budget.scopeId" class="field" required><option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option></select></div>
         <div><label class="label" for="bp">Periodo</label><select id="bp" v-model="budget.period" class="field"><option value="day">Diario</option><option value="month">Mensual</option></select></div>
-        <div><label class="label" for="bl">Límite en USD</label><input id="bl" v-model.number="budget.limit" class="field" type="number" min="0" max="1000000" step="0.01" required /></div>
+        <div><label class="label" for="bl">Límite en {{ unitName }}</label><input id="bl" v-model.number="budget.limit" class="field" type="number" min="0" :max="dollars ? 1e6 : 1e8" step="any" required /></div>
         <button class="btn btn-main !py-2">Guardar presupuesto</button>
       </form>
       <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Aplica a</th><th>Periodo</th><th class="num">Usado</th><th class="num">Límite</th><th></th></tr></thead><tbody>
-        <tr v-for="b in budgets" :key="b.id"><td>{{ scopes[b.scope] }}: {{ targetName(b) }}</td><td>{{ b.period === "day" ? "Diario" : "Mensual" }}</td><td class="num">{{ usd(b.spent_nano) }}</td><td class="num">{{ usd(b.limit_nano) }}</td><td class="num"><button class="link" @click="run(() => api('DELETE', `/admin/budgets/${b.id}`))">Quitar</button></td></tr>
+        <tr v-for="b in budgets" :key="b.id"><td>{{ scopes[b.scope] }}: {{ targetName(b) }}</td><td>{{ b.period === "day" ? "Diario" : "Mensual" }}</td><td class="num">{{ money.show(b.spent_nano) }}</td><td class="num">{{ money.show(b.limit_nano) }}</td><td class="num"><button v-if="root || (b.scope !== 'tenant' && !locked(users.find((u) => u.id === b.scope_id) ?? {}))" class="link" @click="run(() => api('DELETE', `/admin/budgets/${b.id}`))">Quitar</button></td></tr>
         <tr v-if="!budgets.length"><td colspan="5" class="text-muted">Sin presupuestos: el consumo no tiene tope mensual ni diario.</td></tr></tbody></table></div>
-      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveMax"><div><label class="label" for="mx">Costo máximo por mensaje, en USD</label><input id="mx" v-model.number="maxRequest" class="field" type="number" min="0.0001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar límite</button></form>
-      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveQuery"><div><label class="label" for="qv">Valor de una consulta, en USD</label><input id="qv" v-model.number="queryUsd" class="field" type="number" min="0.000001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar valor</button>
-        <p class="w-full text-xs text-muted">Los responsables y miembros ven consultas en lugar de dólares. Cambiar el valor también recalcula lo que ven del consumo anterior.</p></form>
+      <form v-if="root" class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveMax"><div><label class="label" for="mx">Costo máximo por mensaje, en USD</label><input id="mx" v-model.number="maxRequest" class="field" type="number" min="0.0001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar límite</button></form>
+      <form v-if="root" class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveQuery"><div><label class="label" for="qv">Valor de una consulta, en USD</label><input id="qv" v-model.number="queryUsd" class="field" type="number" min="0.000001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar valor</button>
+        <p class="w-full text-xs text-muted">Solo tú ves dólares; los demás, incluidos los administradores, ven consultas. Cambiar el valor también recalcula lo que ven del consumo anterior.</p></form>
     </template>
 
     <template v-if="tab === 'Archivos' && storage">

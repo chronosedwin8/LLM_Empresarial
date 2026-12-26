@@ -8,7 +8,7 @@ afterAll(() => app.close());
 
 it("ninguna tabla con tenant_id deja leer, modificar ni insertar en otra organización", async () => {
   const pool = app.services.pool;
-  const [a, b] = [await makeTenant(["admin", "member"]), await makeTenant()];
+  const [a, b] = [await makeTenant(["root", "member"]), await makeTenant()];
   const api = await client(app, a.users[0]!.email);
   const dept = (await api("POST", "/admin/departments", { name: "Finanzas" })).body;
   await api("PATCH", `/admin/users/${a.users[0]!.id}`, { departmentIds: [dept.id] });

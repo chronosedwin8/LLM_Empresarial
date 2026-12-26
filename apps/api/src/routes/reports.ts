@@ -16,7 +16,7 @@ import { checkPeriod, period } from "./stats.ts";
 const MAX_ANALYSIS = 3_000;
 const body = period.extend({ format: z.enum(["pdf", "docx"]).default("pdf"), department: z.uuid().optional(), /** Modelo que redacta el análisis. Sin él, el texto se arma con reglas fijas y no cuesta. */ modelId: z.string().max(100).nullish() });
 
-/** Administrador: toda la organización, con importes. Responsable: solo los departamentos a los que pertenece, en consultas. */
+/** Root y administradores: toda la organización; solo Root con importes. Responsable: solo los departamentos a los que pertenece, en consultas. */
 export function reportRoutes(app: FastifyInstance, s: Services) {
   async function analyze(req: FastifyRequest, modelId: string, content: string) {
     const { tenantId, userId, departmentIds, allowedModels } = req.ctx;
@@ -44,7 +44,7 @@ export function reportRoutes(app: FastifyInstance, s: Services) {
   }
 
   app.post("/reports", async (req) => {
-    const b = body.parse(req.body), { role, tenantId, userId, departmentIds, name, org, queryNano } = req.ctx, admin = role === "admin";
+    const b = body.parse(req.body), { role, tenantId, userId, departmentIds, name, org, queryNano } = req.ctx, admin = role === "admin" || role === "root";
     if (role === "member") throw new HttpError(403, "forbidden", "Solo el administrador y los responsables pueden generar reportes.");
     checkPeriod(b);
     if (!admin && !departmentIds.length) throw new HttpError(400, "no_department", "No perteneces a ningún departamento. Pide al administrador que te asigne el tuyo.");
@@ -52,7 +52,7 @@ export function reportRoutes(app: FastifyInstance, s: Services) {
     const departments = b.department ? [b.department] : admin ? null : departmentIds;
     const stats = await s.tx(req, (db) => gatherStats(db, { from: b.from, to: b.to, tenantId, simulated: s.simulated, queryNano, departments }));
     const scope = departments ? stats.departments.map((d: { label: string }) => d.label).join(", ") : s.brand.info.name || org;
-    const base = { stats, from: b.from, to: b.to, org, scope, author: name, money: admin };
+    const base = { stats, from: b.from, to: b.to, org, scope, author: name, money: role === "root" };
     const analysis = b.modelId && stats.total.requests ? await analyze(req, b.modelId, digest(base)) : undefined;
     const blocks = reportBlocks({ ...base, brand: s.brand, analysis }), title = `Reporte de uso ${departments ? `${scope} ` : ""}${b.from} a ${b.to}`.replace(/[^\p{L}\d _-]/gu, " ").replace(/\s+/g, " ").slice(0, 120).trim();
     const content = blocksText(blocks), bytes = await exportBlocks(blocks, b.format, title, s.brand);

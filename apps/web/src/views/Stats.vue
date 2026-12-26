@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { api, date, int, queries, usd } from "../api";
+import { count, useMoney } from "../money";
 import { save } from "../creations";
 import Columns from "../components/Columns.vue";
 import ReportDialog from "../components/ReportDialog.vue";
 
+const { dollars, root, show: amount } = useMoney();
 type Measure = "cost" | "requests" | "queries";
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const now = new Date(), y = now.getFullYear(), m = now.getMonth();
@@ -16,7 +18,8 @@ const presets: Record<string, [string, string, string]> = {
   year: ["Últimos 12 meses", ago(365), today], custom: ["Personalizado", "", ""],
 };
 const preset = ref("30"), from = ref(ago(30)), to = ref(today);
-const department = ref(""), user = ref(""), model = ref(""), measure = ref<Measure>("cost");
+const department = ref(""), user = ref(""), model = ref(""), measure = ref<Measure>(dollars.value ? "cost" : "queries");
+watch(dollars, (on) => { measure.value = on ? "cost" : "queries"; });
 const options = ref<{ departments: any[]; users: any[]; models: any[] }>({ departments: [], users: [], models: [] });
 const reporting = ref(false);
 const data = ref<any>(), error = ref(""), loading = ref(false);
@@ -41,9 +44,9 @@ onMounted(async () => {
 
 const asQueries = (nano: number) => nano / data.value.query_nano;
 const value = (r: any) => (measure.value === "cost" ? r.cost_nano : measure.value === "requests" ? r.requests : asQueries(r.cost_nano));
-const show = (v: number) => (measure.value === "cost" ? usd(v) : measure.value === "requests" ? v.toLocaleString("es-CO", { maximumFractionDigits: 1 }) : queries(v));
-const names: Record<Measure, string> = { cost: "Costo", requests: "Respuestas", queries: "Consultas" };
-const per = (r: any) => (r.requests ? usd(Math.round(r.cost_nano / r.requests)) : "");
+const show = (v: number) => (measure.value === "cost" ? usd(v) : measure.value === "requests" ? v.toLocaleString("es-CO", { maximumFractionDigits: 1 }) : count(v));
+const names = computed(() => ({ ...(dollars.value && { cost: "Costo" }), requests: "Respuestas", queries: "Consultas" }) as Record<Measure, string>);
+const per = (r: any) => (r.requests ? amount(Math.round(r.cost_nano / r.requests)) : "");
 const seconds = (ms: number | null) => (ms == null ? "" : `${(ms / 1000).toLocaleString("es-CO", { maximumFractionDigits: 1 })} s`);
 const dayName = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00`).toLocaleDateString("es-CO", o);
 const weekly = computed(() => data.value.days > 92);
@@ -63,8 +66,8 @@ function change(now: number, before: number) {
 }
 const tiles = computed(() => {
   const { total: t, previous: p, members } = data.value;
-  return [["Costo", usd(t.cost_nano), change(t.cost_nano, p.cost_nano)], ["Respuestas", int(t.requests), change(t.requests, p.requests)],
-    ["Consultas", queries(asQueries(t.cost_nano)), t.requests ? `${per(t)} por respuesta` : ""], ["Personas activas", `${int(t.people)} de ${int(members)}`, `${int(p.people)} en el periodo anterior`]];
+  return [...(dollars.value ? [["Costo", usd(t.cost_nano), change(t.cost_nano, p.cost_nano)]] : []), ["Respuestas", int(t.requests), change(t.requests, p.requests)],
+    ["Consultas", queries(asQueries(t.cost_nano)), !t.requests ? "" : dollars.value ? `${per(t)} por respuesta` : change(t.cost_nano, p.cost_nano)], ["Personas activas", `${int(t.people)} de ${int(members)}`, `${int(p.people)} en el periodo anterior`]];
 });
 const month = computed(() => {
   const x = data.value.month, projected = x.elapsed_days >= 1 ? (x.cost_nano / x.elapsed_days) * x.month_days : null;
@@ -74,22 +77,22 @@ const sorted = (rows: any[]) => [...rows].sort((a, b) => value(b) - value(a));
 const max = (rows: any[]) => Math.max(...rows.map(value), 0) || 1;
 
 const tables = computed(() => {
-  const n = (v: number) => int(v), base = (r: any) => [n(r.requests), queries(asQueries(r.cost_nano)), usd(r.cost_nano)];
-  const raw = (r: any) => [r.requests, +asQueries(r.cost_nano).toFixed(2), r.cost_nano / 1e9];
+  const n = (v: number) => int(v), base = (r: any) => [n(r.requests), queries(asQueries(r.cost_nano)), ...(dollars.value ? [usd(r.cost_nano)] : [])], cost = dollars.value ? ["Costo"] : [], tokens = root ? ["Tokens de entrada", "Tokens de salida"] : [];
+  const raw = (r: any) => [r.requests, +asQueries(r.cost_nano).toFixed(2), ...(dollars.value ? [r.cost_nano / 1e9] : [])];
   return [
-    { title: "Por departamento", file: "departamentos", cols: ["Personas activas", "Respuestas", "Consultas", "Costo"], rows: sorted(data.value.byDepartment), sub: () => "",
+    { title: "Por departamento", file: "departamentos", cols: ["Personas activas", "Respuestas", "Consultas", ...cost], rows: sorted(data.value.byDepartment), sub: () => "",
       cells: (r: any) => [r.id ? `${n(r.people)} de ${n(r.members)}` : n(r.people), ...base(r)], raw: (r: any) => [r.people, ...raw(r)] },
-    { title: "Por usuario", file: "usuarios", cols: ["Último uso", "Días activos", "Respuestas", "Consultas", "Costo"], rows: sorted(data.value.byUser), sub: (r: any) => r.departments ?? "Sin departamento",
+    { title: "Por usuario", file: "usuarios", cols: ["Último uso", "Días activos", "Respuestas", "Consultas", ...cost], rows: sorted(data.value.byUser), sub: (r: any) => r.departments ?? "Sin departamento",
       cells: (r: any) => [r.last_at ? date(r.last_at) : "", n(r.active_days), ...base(r)], raw: (r: any) => [r.last_at ? date(r.last_at) : "", r.active_days, ...raw(r)] },
-    { title: "Por modelo", file: "modelos", cols: ["Personas", "Tiempo habitual", "Fallidas", "Tokens de entrada", "Tokens de salida", "Por respuesta", "Respuestas", "Consultas", "Costo"], rows: sorted(data.value.byModel), sub: () => "",
-      cells: (r: any) => [n(r.people), seconds(r.duration_ms), n(r.failed), n(r.input_tokens), n(r.output_tokens), per(r), ...base(r)],
-      raw: (r: any) => [r.people, r.duration_ms == null ? "" : r.duration_ms / 1000, r.failed, r.input_tokens, r.output_tokens, r.requests ? r.cost_nano / r.requests / 1e9 : "", ...raw(r)] },
+    { title: "Por modelo", file: "modelos", cols: ["Personas", "Tiempo habitual", "Fallidas", ...tokens, "Por respuesta", "Respuestas", "Consultas", ...cost], rows: sorted(data.value.byModel), sub: () => "",
+      cells: (r: any) => [n(r.people), seconds(r.duration_ms), n(r.failed), ...(root ? [n(r.input_tokens), n(r.output_tokens)] : []), per(r), ...base(r)],
+      raw: (r: any) => [r.people, r.duration_ms == null ? "" : r.duration_ms / 1000, r.failed, ...(root ? [r.input_tokens, r.output_tokens] : []), !r.requests ? "" : dollars.value ? r.cost_nano / r.requests / 1e9 : +(asQueries(r.cost_nano) / r.requests).toFixed(2), ...raw(r)] },
   ];
 });
 /** Separador y coma decimal de Excel en español. Un texto que empieza como fórmula se neutraliza. */
 const cell = (v: unknown) => typeof v === "number" ? String(v).includes("e") ? v.toFixed(9).replace(".", ",") : String(v).replace(".", ",") : `"${String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'").replaceAll('"', '""')}"`;
 const csv = (name: string, head: string[], rows: unknown[][]) => save(`estadisticas-${name}-${from.value}-a-${to.value}.csv`, [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n"));
-const usdHead = (cols: string[]) => cols.map((c) => (["Costo", "Por respuesta"].includes(c) ? `${c} (USD)` : c === "Tiempo habitual" ? `${c} (s)` : c));
+const usdHead = (cols: string[]) => cols.map((c) => (["Costo", "Por respuesta"].includes(c) ? `${c} (${dollars.value ? "USD" : "consultas"})` : c === "Tiempo habitual" ? `${c} (s)` : c));
 </script>
 <template>
   <div class="h-full overflow-y-auto"><div class="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
@@ -105,11 +108,11 @@ const usdHead = (cols: string[]) => cols.map((c) => (["Costo", "Por respuesta"].
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="data" class="space-y-4" :class="{ 'opacity-60': loading }" :aria-busy="loading">
-      <p v-if="data.simulated" class="rounded-md bg-warn px-3 py-2 text-sm text-warn-ink">Son importes simulados con precios reales. No hubo cargos en AWS.</p>
+      <p v-if="data.simulated && dollars" class="rounded-md bg-warn px-3 py-2 text-sm text-warn-ink">Son importes simulados con precios reales. No hubo cargos en AWS.</p>
       <dl class="card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4"><div v-for="[k, v, d] in tiles" :key="k"><dt class="text-sm text-muted">{{ k }}</dt><dd class="text-xl font-semibold">{{ v }}</dd><dd class="text-xs text-muted">{{ d }}</dd></div></dl>
       <section class="card p-4 text-sm"><h2 class="font-medium">Mes en curso, toda la organización</h2>
-        <p class="mt-1">Van {{ usd(month.cost_nano) }}<template v-if="month.limit_nano !== null"> de {{ usd(month.limit_nano) }}</template>.
-          <template v-if="month.projected !== null">A este ritmo, el mes cerraría en {{ usd(month.projected) }}.</template>
+        <p class="mt-1">Van {{ amount(month.cost_nano) }}<template v-if="month.limit_nano !== null"> de {{ amount(month.limit_nano) }}</template>.
+          <template v-if="month.projected !== null">A este ritmo, el mes cerraría en {{ amount(month.projected) }}.</template>
           <span v-if="month.limit_nano === null" class="text-muted"> No hay un tope mensual para la organización.</span></p>
         <p v-if="month.over" class="error mt-1">Superaría el tope: al alcanzarlo, las consultas se detienen hasta el mes siguiente.</p></section>
       <Columns :title="`${names[measure]} por ${weekly ? 'semana' : 'día'}`" :head="weekly ? 'Semana' : 'Día'" :items="series" :format="show" />

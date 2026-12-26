@@ -8,11 +8,12 @@ import type { Config } from "./config.ts";
 import { Brand, brandRoutes } from "./brand.ts";
 import { createPool, withScope, type Db } from "./db.ts";
 import { hashToken } from "./auth.ts";
+import { moneyIn, moneyOut } from "./money.ts";
 import { HttpError } from "./errors.ts";
 import { createAdapters } from "./gateway/adapters.ts";
 import type { ProviderAdapter } from "./gateway/types.ts";
 import { RunManager } from "./runs.ts";
-import { authRoutes } from "./routes/auth.ts";
+import { accountRoutes, authRoutes } from "./routes/auth.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { exportRoutes } from "./routes/exports.ts";
@@ -25,10 +26,10 @@ import { statsRoutes } from "./routes/stats.ts";
 import { usageRoutes } from "./routes/usage.ts";
 
 export interface Ctx {
-  tenantId: string; userId: string; tokenHash: string; role: "admin" | "manager" | "member";
+  tenantId: string; userId: string; tokenHash: string; role: "root" | "admin" | "manager" | "member";
   name: string; email: string; org: string; departmentIds: string[]; /** Efectivos: lista propia o, si no hay, la de sus departamentos. null = todos. */
   allowedModels: string[] | null;
-  /** Valor de una consulta de referencia. Solo el administrador puede conocerlo. */
+  /** Valor de una consulta de referencia. Solo Root puede conocerlo. */
   queryNano: number;
 }
 declare module "fastify" { interface FastifyRequest { ctx: Ctx }
@@ -82,8 +83,9 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     r.addHook("onRequest", async (req) => { req.ctx = await loadSession(s, req); });
     r.get("/me", async (req) => {
       const { tokenHash: _, queryNano: __, ...me } = req.ctx;
-      return { ...me, simulated: s.simulated };
+      return { ...me, simulated: s.simulated, ...(me.role === "root" && { queryNano: req.ctx.queryNano }) };
     });
+    accountRoutes(r, s);
     chatRoutes(r, s);
     usageRoutes(r, s);
     fileRoutes(r, s);
@@ -92,8 +94,10 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     shareRoutes(r, s);
     await r.register(async (a) => {
       a.addHook("onRequest", async (req) => {
-        if (req.ctx.role !== "admin") throw new HttpError(403, "forbidden", "Requiere permisos de administrador.");
+        if (req.ctx.role !== "admin" && req.ctx.role !== "root") throw new HttpError(403, "forbidden", "Requiere permisos de administrador.");
       });
+      a.addHook("preValidation", async (req) => moneyIn(req.ctx, req.body));
+      a.addHook("preSerialization", async (req, _reply, payload) => moneyOut(req.ctx, payload));
       adminRoutes(a, s);
       statsRoutes(a, s);
     }, { prefix: "/admin" });
