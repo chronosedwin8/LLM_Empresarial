@@ -64,7 +64,8 @@ async function remove() {
           <input v-model="selected" type="checkbox" :value="f.id" class="absolute top-2 left-2 z-1 size-4" :aria-label="`Elegir ${f.name}`" />
           <button type="button" class="block h-36 w-full overflow-hidden border-b border-line bg-soft text-left" :aria-label="`Ver ${f.name}`" @click="view(f)">
             <img v-if="f.kind === 'image'" :src="`/api/files/${f.id}`" alt="" loading="lazy" class="size-full object-cover" />
-            <span v-else class="block h-full px-3 pt-8 font-mono text-[10px] leading-snug whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{{ f.snippet || "PDF escaneado" }}</span>
+            <span v-else-if="f.format === 'presentacion'" class="flex h-full items-end bg-accent p-3 font-head text-sm font-bold text-accent-ink">{{ /"titulo"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(f.snippet ?? "")?.[1]?.replace(/\\(.)/g, "$1") ?? "Presentación" }}</span>
+            <span v-else class="block h-full px-3 pt-8 font-mono text-[10px] leading-snug whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{{ f.snippet?.replace(/^#+ |\*\*|^[|\s:-]+$/gm, "") || "PDF escaneado" }}</span>
           </button>
           <div class="p-2.5">
             <div class="truncate text-sm font-medium" :title="f.name">{{ f.name }}</div>

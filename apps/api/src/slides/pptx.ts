@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { Brand } from "../brand.ts";
 import { xml } from "../export/docx.ts";
-import { SERIES } from "./chart.ts";
+import { longUnit, SERIES } from "./chart.ts";
 import { numeric, thanks } from "./html.ts";
 import { baseParts, HEAD, notesMaster, NS } from "./pptx-base.ts";
 import type { Deck, Group, Images, Point, Slide, SlideOf } from "./schema.ts";
@@ -75,7 +75,7 @@ class Page {
 const txPr = (size: number, color: string, bold = false) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(size * 100)}" b="${bold ? 1 : 0}"><a:solidFill><a:srgbClr val="${hex(color)}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="es-CO"/></a:p></c:txPr>`;
 export function chartXml(s: SlideOf<"grafico">, scale = 1) {
   const n = s.categorias.length, money = /^(\$|US\$|USD|COP|€)$/.test(s.unidad), quote = (t: string) => `"${t.replaceAll('"', "")}"`;
-  const format = xml(money ? `${quote(`${s.unidad} `)}#,##0` : s.unidad ? `#,##0.##${quote(` ${s.unidad}`)}` : "#,##0.##").replace(/#,##0\.##/, s.series.every((x) => x.valores.every((v) => v === null || Number.isInteger(v))) ? "#,##0" : "#,##0.0#");
+  const format = xml(money ? `${quote(`${s.unidad} `)}#,##0` : s.unidad && !longUnit(s.unidad) ? `#,##0.##${quote(` ${s.unidad}`)}` : "#,##0.##").replace(/#,##0\.##/, s.series.every((x) => x.valores.every((v) => v === null || Number.isInteger(v))) ? "#,##0" : "#,##0.0#");
   const dona = s.grafico === "dona", line = s.grafico === "lineas", solid = (c: string) => `<a:solidFill><a:srgbClr val="${hex(c)}"/></a:solidFill>`;
   const labels = dona || (!line && n * s.series.length <= 12) || (line && s.series.length === 1 && n <= 8);
   const dLbls = labels ? `<c:dLbls><c:numFmt formatCode="${dona ? "0%" : format}" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${txPr(14 * scale, dona ? "#ffffff" : INK, true)}${dona ? "" : `<c:dLblPos val="${line ? "t" : "outEnd"}"/>`}<c:showLegendKey val="0"/><c:showVal val="${dona ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${dona ? 1 : 0}"/><c:showBubbleSize val="0"/></c:dLbls>` : "";
@@ -165,7 +165,7 @@ export async function toPptx(deck: Deck, brand: Brand, images: Images): Promise<
       break;
     }
     case "tabla": interior(s).table({ x: 80, y: 190, w: 1760, h: 590 }, s.encabezados, s.filas, colors.primary); break;
-    case "grafico": { const p = interior(s); charts.push(s); p.panel({ x: 80, y: 190, w: s.mensaje ? 1340 : 1360, h: 790 }); p.chart(`../charts/chart${charts.length}.xml`, { x: 110, y: 210, w: 1290, h: 750 }, `${s.titulo}. ${s.mensaje}`); if (s.mensaje) p.text("Mensaje", { x: 1452, y: 330, w: 388, h: 320 }, [{ text: s.mensaje, size: 36, bold: true }], { fill: "#ffffff", line: LINE, geom: "roundRect", anchor: "ctr", pad: 28 }); break; }
+    case "grafico": { const p = interior(s), aside = s.mensaje || longUnit(s.unidad); charts.push(s); p.panel({ x: 80, y: 190, w: aside ? 1340 : 1360, h: 790 }); p.chart(`../charts/chart${charts.length}.xml`, { x: 110, y: 210, w: 1290, h: 750 }, `${s.titulo}. ${s.mensaje}`); if (aside) p.text("Mensaje", { x: 1452, y: 330, w: 388, h: 320 }, [...(s.mensaje ? [{ text: s.mensaje, size: 36, bold: true }] : []), ...(longUnit(s.unidad) ? [{ text: `Unidad: ${s.unidad}`, size: 26 }] : [])], { fill: "#ffffff", line: LINE, geom: "roundRect", anchor: "ctr", pad: 28 }); break; }
     case "linea_tiempo": {
       const p = interior(s), n = s.hitos.length, w = (1760 - 28 * (n - 1)) / n;
       p.text("Línea", { x: 80, y: 281, w: 1760, h: 6 }, [], { fill: colors.primary });

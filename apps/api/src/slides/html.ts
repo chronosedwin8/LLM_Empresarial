@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Brand } from "../brand.ts";
 import { webFont } from "../brand.ts";
-import { chartSvg, esc, SERIES, value } from "./chart.ts";
+import { chartSvg, esc, SERIES, value, longUnit } from "./chart.ts";
 import type { Deck, Group, Images, Point, Slide, SlideOf } from "./schema.ts";
 
 const asset = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
@@ -44,7 +44,7 @@ export function toHtml(deck: Deck, brand: Brand, images: Images): string {
       case "tabla": return interior(s, `<div class="body"><div class="fit" data-max="1.4" style="max-height:100%"><div class="panel table">${table(s.encabezados, s.filas)}</div></div></div>`);
       case "grafico": {
         const { head, rows } = chartRows(s), legend = s.series.length > 1 ? `<ul class="legend">${s.series.map((x, i) => `<li><i style="background:${SERIES[i]}"></i>${esc(x.nombre)}</li>`).join("")}</ul>` : "";
-        return interior(s, `<div class="chartbox panel">${chartSvg(s)}<div class="data">${table(head, rows)}</div></div><div class="aside fit"><div class="panel" style="display:flex;flex-direction:column;gap:22px">${s.mensaje ? `<p>${esc(s.mensaje)}</p>` : ""}${legend}<button class="chip see">Ver datos</button></div></div>`);
+        return interior(s, `<div class="chartbox panel">${chartSvg(s)}<div class="data">${table(head, rows)}</div></div><div class="aside fit"><div class="panel" style="display:flex;flex-direction:column;gap:22px">${s.mensaje ? `<p>${esc(s.mensaje)}</p>` : ""}${legend}${longUnit(s.unidad) ? `<small>Unidad: ${esc(s.unidad)}</small>` : ""}<button class="chip see">Ver datos</button></div></div>`);
       }
       case "linea_tiempo": return interior(s, `<div class="body"><div class="time grow fit" data-max="1.16" style="--n:${s.hitos.length}">${s.hitos.map((h) => `<div class="event" data-step><b>${esc(h.fecha)}</b><div class="panel tight"><strong>${esc(h.titulo)}</strong>${h.detalle ? `<span class="detail">${esc(h.detalle)}</span>` : ""}</div></div>`).join("")}</div></div>`);
       case "proceso": return interior(s, `<div class="body"><div class="steps grow fit" data-max="1.16" style="--n:${s.pasos.length}">${s.pasos.map((p, i) => `<div class="stepcard panel tight" data-step><i>${i + 1}</i><strong>${esc(p.titulo)}</strong>${p.detalle ? `<span class="detail">${esc(p.detalle)}</span>` : ""}</div>`).join("")}</div></div>`);

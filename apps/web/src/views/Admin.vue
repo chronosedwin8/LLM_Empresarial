@@ -5,6 +5,9 @@ import LimitsForm, { type Limits } from "../components/LimitsForm.vue";
 import { useSession } from "../session";
 const me = useSession().me!;
 const tabs = ["Usuarios", "Departamentos", "Modelos", "Presupuestos", "Archivos", "Auditoría"] as const;
+const find = ref("");
+const plainText = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const shownUsers = computed(() => { const q = plainText(find.value.trim()); return q ? users.value.filter((u) => plainText([u.name, u.email, ...departments.value.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name)].join(" ")).includes(q)) : users.value; });
 const tab = ref<(typeof tabs)[number]>("Usuarios");
 const error = ref(""), notice = ref("");
 const users = ref<any[]>([]), invitations = ref<any[]>([]), departments = ref<any[]>([]), models = ref<any[]>([]), budgets = ref<any[]>([]), logs = ref<any[]>([]);
@@ -22,7 +25,7 @@ const actions: Record<string, string> = {
   "auth.login": "Inició sesión", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
   "department.create": "Creó departamento", "department.rename": "Renombró departamento", "department.update": "Cambió departamento", "model.test": "Comprobó modelo", "department.delete": "Eliminó departamento", "model.update": "Cambió modelo",
   "budget.set": "Fijó presupuesto", "budget.delete": "Eliminó presupuesto", "settings.update": "Cambió ajustes", "conversation.delete": "Eliminó conversación",
-  "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos",
+  "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos", "report.create": "Generó un reporte de uso",
 };
 
 async function load() {
@@ -101,11 +104,12 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
         <button class="btn btn-main !py-2">Crear invitación</button>
         <p v-if="inviteUrl" class="w-full text-sm">Comparte este enlace, válido 7 días. No se volverá a mostrar:<br /><code class="select-all break-all" data-testid="invite-url">{{ inviteUrl }}</code></p>
       </form>
+      <div v-if="users.length > 8" class="flex flex-wrap items-center gap-3"><input v-model="find" class="field !w-72" type="search" aria-label="Buscar usuario" placeholder="Buscar por nombre, correo o departamento" /><span class="text-sm text-muted">{{ shownUsers.length }} de {{ users.length }} usuarios</span></div>
       <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Usuario</th><th>Rol</th><th>Departamentos</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
-        <template v-for="u in users" :key="u.id"><tr :class="{ 'opacity-60': u.disabled_at }">
+        <template v-for="u in shownUsers" :key="u.id"><tr :class="{ 'opacity-60': u.disabled_at }">
           <td><div>{{ u.name }}</div><div class="text-muted">{{ u.email }}</div></td>
           <td><select class="field !w-auto" :value="u.role" :disabled="u.id === me.userId" :aria-label="`Rol de ${u.name}`" @change="patchUser(u.id, { role: val($event) })"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option></select></td>
-          <td><label v-for="d in departments" :key="d.id" class="mr-3 inline-flex items-center gap-1"><input type="checkbox" :checked="u.department_ids.includes(d.id)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label><span v-if="!departments.length" class="text-muted">Crea uno primero</span></td>
+          <td><details v-if="departments.length" class="min-w-44"><summary class="cursor-pointer" :aria-label="`Departamentos de ${u.name}`">{{ departments.filter((d) => u.department_ids.includes(d.id)).map((d) => d.name).join(", ") || "Ninguno" }}</summary><div class="mt-2 grid gap-1"><label v-for="d in departments" :key="d.id" class="inline-flex items-center gap-1.5"><input type="checkbox" :checked="u.department_ids.includes(d.id)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label></div></details><span v-else class="text-muted">Crea uno primero</span></td>
           <td class="num whitespace-nowrap">{{ usd(u.month_spent_nano) }}<div class="text-muted">{{ u.month_limit_nano === null ? "sin límite" : `de ${usd(u.month_limit_nano)}` }}</div></td>
           <td class="max-w-56">{{ access(u) }}<div class="text-muted">{{ u.allowed_models ? "lista propia" : u.department_ids.length ? "según departamento" : "" }}</div></td>
           <td class="num whitespace-nowrap"><button class="link" :aria-expanded="managing === u.id" :aria-label="`Límites de ${u.name}`" @click="manage(u.id)">Límites</button><button v-if="u.id !== me.userId" class="link" @click="patchUser(u.id, { disabled: !u.disabled_at })">{{ u.disabled_at ? "Reactivar" : "Desactivar" }}</button></td>

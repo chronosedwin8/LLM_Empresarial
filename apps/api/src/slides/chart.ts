@@ -11,6 +11,8 @@ export const value = (v: number | null, unit: string, short = false) => {
   const n = (short && Math.abs(v) >= 100_000 ? compact : nf).format(v);
   return unit === "%" ? `${n} %` : /^(\$|US\$|USD|COP|€)$/.test(unit) ? `${unit} ${n}` : unit ? `${n} ${unit}` : n;
 };
+/** Una unidad larga («horas semanales») no cabe junto a cada cifra: se escribe una sola vez, al lado del gráfico. */
+export const longUnit = (unit: string) => unit.length > 3;
 /** Escala redonda que incluye el cero en barras. */
 export function scale(values: number[], zero: boolean) {
   let lo = Math.min(...values), hi = Math.max(...values);
@@ -42,7 +44,7 @@ function bar(x: number, y: number, w: number, h: number, side: "up" | "down" | "
   return `M${n(x + w)} ${n(y)}H${n(x + r)}q-${r} 0-${r} ${r}V${n(y + h - r)}q0 ${r} ${r} ${r}H${n(x + w)}z`;
 }
 export function chartSvg(c: Chart): string {
-  const { categorias: cats, series, unidad: unit } = c, all = series.flatMap((s) => s.valores).filter((v) => v !== null);
+  const { categorias: cats, series } = c, unit = longUnit(c.unidad) ? "" : c.unidad, all = series.flatMap((s) => s.valores).filter((v) => v !== null);
   const rows = (i: number): [string, string, string][] => series.map((s, k) => [SERIES[k]!, s.nombre, value(s.valores[i]!, unit)]);
   const open = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${c.titulo}. ${c.mensaje}`)}" class="chart">`;
   let out = "";

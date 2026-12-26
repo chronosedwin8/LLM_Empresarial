@@ -98,3 +98,10 @@ test("al pedir una presentación viajan las instrucciones, usa solo imágenes pr
   expect((await me("POST", "/slides/pptx", { content: DECK, messageId })).body.id).toBe(ppt.id);
   expect((await me("POST", "/slides/pptx", { content: "nada" })).status).toBe(400);
 });
+
+test("una unidad larga se escribe una vez y no junto a cada cifra", () => {
+  const deck = parseDeck(JSON.stringify({ titulo: "T", diapositivas: [{ tipo: "grafico", titulo: "G", grafico: "barras", categorias: ["A", "B"], series: [{ nombre: "S", valores: [15, 5] }], unidad: "Horas semanales" }] }))!;
+  const chart = deck.diapositivas.find((s) => s.tipo === "grafico")!, text = [...chartSvg(chart as never).replace(/data-tip="[^"]*"/g, "").matchAll(/<text.*?<\/text>/g)].join("");
+  expect(text).toContain("15");
+  expect(text).not.toContain("Horas");
+});

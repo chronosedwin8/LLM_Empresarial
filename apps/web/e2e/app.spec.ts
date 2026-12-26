@@ -195,6 +195,7 @@ test("los modelos de un departamento llegan a sus miembros", async ({ page, brow
   await page.getByRole("button", { name: "Guardar límites" }).click();
   await expect(page.getByRole("cell", { name: "Mistral Large 3" })).toBeVisible();
   await page.getByRole("tab", { name: "Usuarios" }).click();
+  await page.getByLabel("Departamentos de member").click();
   await page.getByRole("row", { name: /member / }).getByLabel("Admisiones").click();
   await expect(page.getByText("según departamento")).toBeVisible();
   await page.getByRole("tab", { name: "Modelos" }).click();

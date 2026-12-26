@@ -13,7 +13,7 @@ export interface ReportOptions { stats: Stats; from: string; to: string; org: st
 const int = (n: number) => n.toLocaleString("es-CO", { maximumFractionDigits: 0 });
 const dec = (n: number, d = 1) => n.toLocaleString("es-CO", { maximumFractionDigits: d });
 const usd = (nano: number) => `USD ${(nano / 1e9).toLocaleString("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const pct = (a: number, b: number) => (b ? `${dec((a / b) * 100, 0)} %` : "");
+const pct = (a: number, b: number) => (!b ? "" : a > 0 && a / b < 0.005 ? "<1 %" : `${dec((a / b) * 100, 0)} %`);
 const date = (d: string, o: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" }) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("es-CO", { ...o, timeZone: "UTC" });
 export const change = (now: number, before: number) => { if (!before) return now ? "Sin uso previo" : "Sin cambio"; if (before < 10 && now !== before) return `${now > before ? "+" : "−"}${dec(Math.abs(now - before))}`; const p = Math.round((now / before - 1) * 100); return p ? `${p > 0 ? "+" : "−"}${int(Math.abs(p))} %` : "Sin cambio"; };
 const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
