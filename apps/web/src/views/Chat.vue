@@ -1,23 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { api, ApiError, int, levelName, queries, upload, usd, type FileInfo, type Level, type ModelInfo } from "../api";
+import { api, ApiError, carried, int, levelName, queries, size, upload, usd, type FileInfo, type Level, type ModelInfo } from "../api";
+import FilePicker from "../components/FilePicker.vue";
 import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
+import ShareDialog from "../components/ShareDialog.vue";
 import { extract, save, toHtml, type Creation } from "../creations";
 import { useSession } from "../session";
 
-interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; files?: FileInfo[] }
-interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null }
+interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[] }
+interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean }
 interface Model extends ModelInfo { is_default: boolean }
 
-const admin = useSession().me?.role === "admin";
+const me = useSession().me, admin = me?.role === "admin";
+const conversation = ref<Conv>(), sharing = ref<Conv>(), picking = ref(false);
 const route = useRoute(), router = useRouter();
 const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([]);
 const search = ref(""), archived = ref(false), menu = ref(false);
 const modelId = ref(""), draft = ref(""), error = ref(""), sending = ref(false), copied = ref("");
 const editing = ref(""), editText = ref(""), renaming = ref(""), renameText = ref(""), deleting = ref("");
-interface Pending { key: number; name: string; info?: FileInfo; error?: string }
+interface Pending { key: number; name: string; info?: FileInfo; error?: string; /** Ya estaba en la biblioteca: quitarlo del mensaje no lo borra. */ kept?: boolean }
 const pending = ref<Pending[]>([]), dragging = ref(false), picker = ref<HTMLInputElement>();
 const scroller = ref<HTMLElement>(), box = ref<HTMLTextAreaElement>();
 let source: EventSource | undefined;
@@ -37,6 +40,8 @@ async function fileAction(e: MouseEvent, m: Msg) {
   else if (b.dataset.act === "download") save(file.name, file.text);
   else try { await navigator.clipboard.writeText(file.text); b.textContent = "Copiado"; setTimeout(() => (b.textContent = "Copiar"), 1500); } catch { error.value = "El navegador no permitió copiar."; }
 }
+const tokensOf = (m: Msg) => [`${int(m.input_tokens ?? 0)} tokens de entrada${m.cache_read_tokens ? ` (${int(m.cache_read_tokens)} reutilizados a menor precio)` : ""}, ${int(m.output_tokens ?? 0)} de salida.`,
+  m.context && m.context.full > m.context.sent * 1.05 ? `Se envió cerca del ${Math.max(1, Math.round((m.context.sent / m.context.full) * 100))} % de lo que ocupa todo el historial.` : ""].join(" ").trim();
 /** El detalle técnico solo le llega al administrador. */
 const spent = (m: Msg) => `${admin ? usd(m.cost_nano ?? 0) : `${queries(m.queries ?? 0)} ${m.queries && m.queries >= 0.95 && m.queries < 1.05 ? "consulta" : "consultas"}`}${m.estimated ? " estimado" : ""}${m.simulated ? " (simulado)" : ""}`;
 
@@ -49,15 +54,14 @@ const drawing = ref(false), aspect = ref("");
 const ASPECTS = { "": "Formato automático", "1:1": "Cuadrada", "16:9": "Horizontal", "9:16": "Vertical", "4:3": "Horizontal 4:3", "3:4": "Vertical 3:4" };
 const model = computed(() => (drawing.value ? imageModel.value : chatModels.value.find((m) => m.id === modelId.value)));
 const isImage = (id?: string) => !!id && id === imageModel.value?.id;
-/** Adjunta una copia de la imagen creada para pedir cambios sobre ella. */
-async function modify(f: FileInfo) {
-  try {
-    const res = await fetch(`/api/files/${f.id}`);
-    if (!res.ok) throw new Error("No se pudo abrir la imagen.");
-    drawing.value = true;
-    await addFiles([new File([await res.blob()], f.name)]);
-    box.value?.focus();
-  } catch (e) { fail(e); }
+/** Adjunta la imagen creada para pedir cambios sobre ella. */
+function modify(f: FileInfo) { drawing.value = true; attach([f]); }
+/** Adjunta archivos que ya están guardados. */
+function attach(files: FileInfo[]) {
+  const fresh = files.filter((f) => !pending.value.some((p) => p.info?.id === f.id));
+  if (pending.value.length + fresh.length > 10) { error.value = "Puedes adjuntar hasta 10 archivos por mensaje."; return; }
+  for (const f of fresh) pending.value.push({ key: ++fileKey, name: f.name, info: f, kept: true });
+  box.value?.focus();
 }
 /** Nivel de razonamiento preferido para cada modelo, en este navegador. */
 const LEVELS_KEY = "aiw-razonamiento";
@@ -94,12 +98,11 @@ async function addFiles(files: Iterable<File>) {
 }
 function dropFile(f: Pending) {
   pending.value = pending.value.filter((p) => p.key !== f.key);
-  if (f.info) void api("DELETE", `/files/${f.info.id}`).catch(() => {});
+  if (f.info && !f.kept) void api("DELETE", `/files/${f.info.id}`).catch(() => {});
 }
 function chosen(e: Event) { const el = e.target as HTMLInputElement; if (el.files) void addFiles(el.files); el.value = ""; }
 function paste(e: ClipboardEvent) { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void addFiles(files); } }
 function dropped(e: DragEvent) { dragging.value = false; if (e.dataTransfer?.files.length) void addFiles(e.dataTransfer.files); }
-const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toLocaleString("es-CO", { maximumFractionDigits: 1 })} MB`);
 
 const fail = (e: unknown) => { error.value = (e as Error).message; };
 async function loadList() {
@@ -122,21 +125,38 @@ async function open(id?: string) {
   source?.close();
   const t = ++loadToken;
   error.value = ""; editing.value = ""; menu.value = false;
-  if (!id) { messages.value = []; pick(); return; }
+  if (!id) { messages.value = []; conversation.value = undefined; pick(); return; }
   try {
     const c = await api("GET", `/conversations/${id}`);
     if (t !== loadToken) return;
-    messages.value = c.messages;
+    messages.value = c.messages; conversation.value = c;
     pick(c.model_id);
     await toBottom();
     if (live.value) listen(live.value.id);
   } catch (e) {
     if (t !== loadToken) return;
-    messages.value = [];
+    messages.value = []; conversation.value = undefined;
     if (e instanceof ApiError && e.status === 404) await router.replace("/c");
     else fail(e);
   }
 }
+/** En un chat compartido, trae lo que escriba la otra persona. */
+async function follow() {
+  const id = current.value, t = loadToken;
+  if (!id || !conversation.value?.shared || document.hidden || sending.value || live.value || editing.value) return;
+  try {
+    const { last_id } = await api("GET", `/conversations/${id}/state`);
+    if (t !== loadToken || sending.value || live.value || editing.value || last_id === (messages.value.at(-1)?.id ?? null)) return;
+    const c = await api("GET", `/conversations/${id}`);
+    if (t !== loadToken || sending.value || live.value || editing.value) return;
+    const stick = atBottom();
+    messages.value = c.messages;
+    if (stick) await toBottom();
+    const running = messages.value.find((m) => m.status === "streaming");
+    if (running) listen(running.id);
+  } catch (e) { if (t === loadToken && e instanceof ApiError && e.status === 404) { await router.replace("/c"); error.value = "Esta conversación ya no está compartida contigo."; await loadList().catch(() => {}); } }
+}
+const poll = setInterval(() => void follow(), 5000);
 function listen(id: string) {
   source?.close();
   const es = (source = new EventSource(`/api/messages/${id}/stream`));
@@ -197,9 +217,10 @@ const vFocus = { mounted: (el: HTMLElement) => el.focus() };
 
 watch(current, (id) => { preview.value = undefined; if (!sending.value) drawing.value = false; if (!sending.value) void open(id); });
 onMounted(async () => {
+  attach(carried.files); carried.files = [];
   try { await ready; pick(modelId.value); await Promise.all([loadList(), current.value ? open(current.value) : undefined]); } catch (e) { fail(e); }
 });
-onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
+onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll); loadToken++; });
 </script>
 <template>
   <div class="relative flex h-full">
@@ -211,8 +232,9 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
       <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <li v-for="c in list" :key="c.id" class="group rounded-md" :class="c.id === current ? 'bg-soft' : 'hover:bg-soft'">
           <input v-if="renaming === c.id" v-model="renameText" v-focus class="field" aria-label="Nuevo título" maxlength="120" @keydown.enter="rename(c)" @keydown.esc="renaming = ''" @blur="renaming && rename(c)" />
-          <RouterLink v-else :to="`/c/${c.id}`" class="block truncate px-2.5 py-2 text-sm" :title="c.title" @click="menu = false">{{ c.title }}</RouterLink>
-          <div v-if="c.id === current && renaming !== c.id" class="flex flex-wrap px-1 pb-1">
+          <RouterLink v-else :to="`/c/${c.id}`" class="block truncate px-2.5 py-2 text-sm" :title="c.title" @click="menu = false">{{ c.title }}<span v-if="c.shared" class="block truncate text-xs text-muted">{{ c.own ? "Compartida" : `De ${c.owner}` }}</span></RouterLink>
+          <div v-if="c.own && c.id === current && renaming !== c.id" class="flex flex-wrap px-1 pb-1">
+            <button class="link" @click="sharing = c">Compartir</button>
             <button class="link" @click="renaming = c.id; renameText = c.title">Renombrar</button>
             <button class="link" @click="archive(c)">{{ c.archived_at ? "Restaurar" : "Archivar" }}</button>
             <button class="link" :class="{ 'font-medium !text-danger': deleting === c.id }" @click="remove(c)" @blur="deleting = ''">{{ deleting === c.id ? "¿Eliminar?" : "Eliminar" }}</button>
@@ -225,35 +247,41 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
 
     <section class="flex min-w-0 flex-1 flex-col">
       <button class="link m-2 self-start md:hidden" @click="menu = !menu">{{ menu ? "Cerrar" : "Conversaciones" }}</button>
+      <p v-if="conversation?.shared" class="border-b border-line px-4 py-1.5 text-center text-xs text-muted">{{ conversation.own ? "Conversación compartida con tu equipo." : `Conversación de ${conversation.owner}. Lo que envíes aquí cuenta en tu consumo.` }}</p>
       <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto max-w-3xl space-y-6 px-4 py-6">
           <div v-if="!messages.length" class="pt-[18vh] text-center">
             <h1 class="text-2xl font-semibold">¿En qué trabajamos?</h1>
             <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ admin ? "su costo" : "cuántas consultas usó" }}.</p>
           </div>
-          <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role === 'user' ? 'Tú' : 'Asistente'">
+          <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role !== 'user' ? 'Asistente' : m.user_id === me?.userId ? 'Tú' : m.author">
             <div v-if="m.role === 'user'" class="ml-auto w-fit max-w-[85%]" :class="{ '!w-full': editing === m.id }">
               <form v-if="editing === m.id" class="space-y-2" @submit.prevent="saveEdit(m)">
                 <textarea v-model="editText" v-focus class="field" rows="4" aria-label="Editar mensaje" />
                 <div class="flex justify-end gap-2"><button type="button" class="btn" @click="editing = ''">Cancelar</button><button class="btn btn-main" :disabled="sending">Enviar cambio</button></div>
               </form>
               <template v-else>
+                <div v-if="conversation?.shared" class="mb-1 text-right text-xs text-muted">{{ m.user_id === me?.userId ? "Tú" : m.author }}</div>
                 <ul v-if="m.files?.length" class="mb-1.5 flex flex-wrap justify-end gap-1.5" aria-label="Archivos adjuntos">
                   <li v-for="f in m.files" :key="f.id">
-                    <a :href="`/api/files/${f.id}`" target="_blank" rel="noopener" class="card block overflow-hidden text-sm hover:border-accent" :title="f.name">
+                    <span v-if="f.deleted" class="card block max-w-60 truncate px-3 py-1.5 text-sm text-muted" :title="f.name">{{ f.name }} (eliminado)</span>
+                    <a v-else :href="`/api/files/${f.id}`" target="_blank" rel="noopener" class="card block overflow-hidden text-sm hover:border-accent" :title="f.name">
                       <img v-if="f.kind === 'image'" :src="`/api/files/${f.id}`" :alt="f.name" class="max-h-40 max-w-60 object-contain" />
                       <span v-else class="block max-w-60 truncate px-3 py-1.5">{{ f.name }} <span class="text-muted">{{ size(f.size_bytes) }}</span></span>
                     </a>
                   </li>
                 </ul>
                 <div class="rounded-lg bg-soft px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ m.content }}</div>
-                <div class="mt-1 text-right"><button class="link" :disabled="!!live" @click="editing = m.id; editText = m.content">Editar</button></div>
+                <div v-if="m.user_id === me?.userId" class="mt-1 text-right"><button class="link" :disabled="!!live" @click="editing = m.id; editText = m.content">Editar</button></div>
               </template>
             </div>
             <div v-else>
               <figure v-for="f in m.files" :key="f.id" class="mb-2 w-fit max-w-full">
+                <p v-if="f.deleted" class="text-sm text-muted">Imagen eliminada de la biblioteca.</p>
+                <template v-else>
                 <a :href="`/api/files/${f.id}`" target="_blank" rel="noopener"><img :src="`/api/files/${f.id}`" :alt="f.name" @load="i === messages.length - 1 && toBottom()" class="max-h-[70vh] max-w-full rounded-lg border border-line" /></a>
                 <figcaption class="mt-1 flex flex-wrap gap-1"><a class="link" :href="`/api/files/${f.id}`" :download="f.name">Descargar</a><button v-if="imageModel" type="button" class="link" :disabled="!!live" @click="modify(f)">Modificar</button></figcaption>
+                </template>
               </figure>
               <div v-if="m.content" class="prose" @click="fileAction($event, m)" v-html="toHtml(m.content, m.status !== 'streaming')" />
               <p v-else-if="m.status === 'streaming'" class="text-muted">{{ isImage(m.model_id) ? "Creando la imagen…" : "Pensando…" }}</p>
@@ -263,7 +291,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
                 <button v-if="m.content" class="link" @click="copy(m)">{{ copied === m.id ? "Copiado" : "Copiar" }}</button>
                 <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
                 <span class="ml-1">{{ modelName(m.model_id) }}</span>
-                <span v-if="m.usage_status" :title="admin ? `${int(m.input_tokens ?? 0)} tokens de entrada, ${int(m.output_tokens ?? 0)} de salida` : undefined">· {{ spent(m) }}</span>
+                <span v-if="m.usage_status" :title="admin ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
               </div>
             </div>
           </article>
@@ -284,6 +312,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
           <div class="mt-1 flex flex-wrap items-center gap-2">
             <input ref="picker" type="file" multiple class="hidden" :accept="accept" aria-label="Elegir archivos" @change="chosen" />
             <button type="button" class="btn" :disabled="!model" @click="picker?.click()">Adjuntar</button>
+            <button type="button" class="btn" :disabled="!model" @click="picking = true">Biblioteca</button>
             <button v-if="imageModel" type="button" class="btn" :class="{ '!border-accent !bg-soft': drawing }" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; box?.focus()">Crear imagen</button>
             <select v-if="drawing" v-model="aspect" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Formato de la imagen"><option v-for="(n, k) in ASPECTS" :key="k" :value="k">{{ n }}</option></select>
             <ModelPicker v-else-if="chatModels.length" v-model="modelId" :models="chatModels" class="min-w-0" />
@@ -298,6 +327,8 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
         </div>
       </form>
     </section>
+    <FilePicker v-if="picking" :max="10 - pending.length" @choose="attach" @close="picking = false; box?.focus()" />
+    <ShareDialog v-if="sharing" kind="conversations" :id="sharing.id" :name="sharing.title" @saved="(on: boolean) => { if (conversation && conversation.id === sharing?.id) conversation.shared = on; loadList().catch(fail); }" @close="sharing = undefined" />
     <Preview v-if="preview" :files="preview.files" :index="preview.index" class="w-[45%] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:w-full" @close="preview = undefined" />
   </div>
 </template>

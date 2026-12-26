@@ -19,10 +19,10 @@ export function statsRoutes(app: FastifyInstance, s: Services) {
       and l.created_at < ($2::date - $3::int + 1)::timestamp at time zone t.timezone
       and l.simulated=$4 and l.status <> 'reserved'
       and ($5::uuid is null or l.department_id=$5) and ($6::uuid is null or l.user_id=$6) and ($7::text is null or l.model_id=$7)`;
-    const ok = "filter (where l.status='settled')";
+    const ok = "filter (where l.status='settled' and l.purpose='chat')"; // los resúmenes suman costo, no consultas
     const sums = `count(*) ${ok}::int as requests, coalesce(sum(l.cost_nano),0)::bigint as cost_nano,
       coalesce(sum(l.input_tokens + l.cache_read_tokens + l.cache_write_tokens),0)::bigint as input_tokens, coalesce(sum(l.output_tokens),0)::bigint as output_tokens,
-      count(distinct l.user_id) ${ok}::int as people, count(*) filter (where l.status='released')::int as failed,
+      count(distinct l.user_id) ${ok}::int as people, count(*) filter (where l.status='released' and l.purpose='chat')::int as failed,
       (percentile_cont(0.5) within group (order by l.duration_ms) ${ok})::int as duration_ms`;
     const local = "(l.created_at at time zone t.timezone)";
     return s.tx(req, async (db) => {

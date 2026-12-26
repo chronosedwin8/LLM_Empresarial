@@ -14,6 +14,7 @@
     "test:e2e": "pnpm build && pnpm --filter web test:e2e",
     "typecheck": "pnpm --parallel -r typecheck",
     "build": "pnpm --filter web build",
+    "files:to-s3": "pnpm --filter api files:to-s3",
     "test:live": "pnpm --filter api test:live"
   }
 }

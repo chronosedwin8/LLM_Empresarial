@@ -1,19 +1,23 @@
 import type pg from "pg";
-import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { withScope } from "./db.ts";
 import { extend, settle } from "./budget.ts";
 import { HttpError } from "./errors.ts";
-import { IMAGE_TOKENS, type FileStore } from "./files/files.ts";
+import { compact } from "./compact.ts";
+import { IMAGE_TOKENS } from "./files/files.ts";
+import { extractCreations, saveFile } from "./files/library.ts";
+import type { FileStore } from "./files/store.ts";
 import { imageFormat } from "./gateway/images.ts";
-import { costNano, estimateTokens, fitOutput, UserError, type ChatMessage, type PriceTier, type ProviderAdapter, type Reasoning, type Usage } from "./gateway/types.ts";
+import { ceilingNano, costNano, estimateTokens, fitOutput, UserError, type ChatMessage, type PriceTier, type ProviderAdapter, type Reasoning, type Usage } from "./gateway/types.ts";
 
 export interface RunSpec {
-  tenantId: string; userId: string; messageId: string; ledgerId: string;
+  /** `ownerId` es quien creó la conversación; `userId`, quien pregunta y paga. Difieren en un chat compartido. */
+  tenantId: string; ownerId: string; userId: string; departmentId: string | null; conversationId: string; messageId: string; ledgerId: string;
   providerModelId: string; system: string; messages: ChatMessage[]; maxOutputTokens: number;
   /** Techo del modelo, para reintentar con más margen si gastó todo razonando. */
   modelMaxOutput: number;
   reasoning?: Reasoning;
+  cache?: boolean;
   /** Tope de costo por mensaje, que comparten todos los tramos. */
   maxRequestNano: number;
   /** Solo al crear imágenes: proporción, nombre del archivo sin extensión y salida que se cobra si se detiene. */
@@ -22,7 +26,7 @@ export interface RunSpec {
 }
 export type RunEvent = { type: "delta" | "snapshot"; text: string } | { type: "done" };
 type Listener = (e: RunEvent) => void;
-interface Run { userId: string; text: string; listeners: Set<Listener>; abort: AbortController; stopped: boolean; finished: Promise<void> }
+interface Run { text: string; listeners: Set<Listener>; abort: AbortController; stopped: boolean; finished: Promise<void> }
 
 const TIMEOUT_MS = 10 * 60_000;
 /** Tramos que puede encadenar una respuesta larga antes de rendirse. */
@@ -63,31 +67,48 @@ export class RunManager {
   #pool: pg.Pool;
   #log: FastifyBaseLogger;
   #files: FileStore;
-  constructor(pool: pg.Pool, log: FastifyBaseLogger, files: FileStore) { this.#pool = pool; this.#log = log; this.#files = files; }
+  #inference: { simulated: boolean; adapterFor: (name: string) => ProviderAdapter };
+  /** Tareas posteriores a cada respuesta, por conversación: guardar sus archivos y resumir lo antiguo. */
+  #after = new Map<string, Promise<void>>();
+  constructor(pool: pg.Pool, log: FastifyBaseLogger, files: FileStore, inference: { simulated: boolean; adapterFor: (name: string) => ProviderAdapter }) {
+    this.#pool = pool; this.#log = log; this.#files = files; this.#inference = inference;
+  }
 
   async #saveImage(spec: RunSpec, bytes: Uint8Array) {
-    const format = imageFormat(bytes), id = randomUUID();
+    const format = imageFormat(bytes);
     if (!format) throw new Error("El proveedor devolvió una imagen en un formato desconocido");
-    await this.#files.put(spec.tenantId, id, bytes);
-    await withScope(this.#pool, { tenantId: spec.tenantId, userId: spec.userId }, (db) => db.query(
-      "insert into attachments (id,tenant_id,user_id,message_id,name,kind,format,size_bytes,tokens) values ($1,$2,$3,$4,$5,'image',$6,$7,$8)",
-      [id, spec.tenantId, spec.userId, spec.messageId, `${spec.imageName ?? "imagen"}.${format === "jpeg" ? "jpg" : format}`, format, bytes.length, IMAGE_TOKENS]));
+    const { tenantId, userId, messageId } = spec;
+    await saveFile(this.#files, (fn) => withScope(this.#pool, { tenantId, userId }, fn), {
+      tenantId, userId, messageId, name: `${spec.imageName ?? "imagen"}.${format === "jpeg" ? "jpg" : format}`, kind: "image", format, origin: "generated", bytes, tokens: IMAGE_TOKENS });
   }
 
   start(spec: RunSpec) {
-    const run: Run = { userId: spec.userId, text: "", listeners: new Set(), abort: new AbortController(), stopped: false, finished: Promise.resolve() };
+    const run: Run = { text: "", listeners: new Set(), abort: new AbortController(), stopped: false, finished: Promise.resolve() };
     this.#runs.set(spec.messageId, run);
     run.finished = this.#execute(spec, run)
       .catch((err) => this.#log.error({ err, ledgerId: spec.ledgerId }, "no se pudo conciliar la ejecución"))
       .finally(() => {
         this.#runs.delete(spec.messageId);
         for (const l of run.listeners) l({ type: "done" });
+        const before = this.#after.get(spec.conversationId);
+        const task = (async () => { await before; await this.#afterwards(spec, run.text); })().finally(() => { if (this.#after.get(spec.conversationId) === task) this.#after.delete(spec.conversationId); });
+        this.#after.set(spec.conversationId, task);
       });
+  }
+  async #afterwards(spec: RunSpec, text: string) {
+    const { tenantId, ownerId, userId, departmentId, conversationId, messageId } = spec;
+    const failed = (what: string) => (err: Error) => this.#log.warn({ messageId, errName: err.name, errMessage: err.message }, what);
+    if (text.includes("```")) await extractCreations(this.#pool, this.#files, { tenantId, ownerId, userId, id: messageId }).catch(failed("no se guardaron los archivos de la respuesta; se reintentará"));
+    await compact({ pool: this.#pool, ...this.#inference }, { tenantId, ownerId, userId, departmentId, conversationId }).catch(failed("no se pudo resumir la conversación; se reintentará con la próxima respuesta"));
+  }
+  /** Espera a las respuestas en curso y a sus tareas. */
+  async idle() {
+    while (this.#runs.size || this.#after.size) await Promise.all([...[...this.#runs.values()].map((r) => r.finished), ...this.#after.values()]);
   }
 
   async #execute(spec: RunSpec, run: Run) {
     const started = Date.now();
-    const scope = { tenantId: spec.tenantId, userId: spec.userId };
+    const scope = { tenantId: spec.tenantId, userId: spec.ownerId };
     const total: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
     let cost = 0, estimated = false, charged = false;
     let error: string | undefined;
@@ -146,7 +167,7 @@ export class RunManager {
       const inputTokens = promptTokens(spec.system, messages);
       maxOutputTokens = Math.max(1000, fitOutput(spec.prices, inputTokens, maxOutputTokens, spec.maxRequestNano - cost));
       try {
-        const amount = costNano(spec.prices, { inputTokens, outputTokens: maxOutputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 });
+        const amount = ceilingNano(spec.prices, inputTokens, maxOutputTokens, spec.cache);
         await withScope(this.#pool, scope, (db) => extend(db, spec.ledgerId, cost + amount));
       } catch (err) {
         if (!(err instanceof HttpError)) throw err;
@@ -163,23 +184,24 @@ export class RunManager {
     });
   }
 
-  /** Devuelve lo generado hasta ahora y suscribe a lo siguiente, sin huecos entre ambos. */
-  subscribe(messageId: string, userId: string, listener: Listener) {
+  /** Quien llama ya comprobó el acceso a la conversación. Devuelve lo generado hasta ahora y suscribe a lo siguiente, sin huecos entre ambos. */
+  subscribe(messageId: string, listener: Listener) {
     const run = this.#runs.get(messageId);
-    if (!run || run.userId !== userId) return;
+    if (!run) return;
     run.listeners.add(listener);
     return { text: run.text, unsubscribe: () => run.listeners.delete(listener) };
   }
-  async stop(messageId: string, userId: string) {
+  async stop(messageId: string) {
     const run = this.#runs.get(messageId);
-    if (!run || run.userId !== userId) return false;
+    if (!run) return false;
     run.stopped = true;
     run.abort.abort();
     await run.finished;
     return true;
   }
   async shutdown() {
-    await Promise.all([...this.#runs].map(([id, r]) => this.stop(id, r.userId)));
+    await Promise.all([...this.#runs.keys()].map((id) => this.stop(id)));
+    await this.idle();
   }
 
   /** Reservas sin ejecución viva (caída del servidor): se cobra lo guardado, estimado. */
@@ -187,15 +209,13 @@ export class RunManager {
     const tenants = (await this.#pool.query("select tenant_ids() as id")).rows;
     for (const { id: tenantId } of tenants) {
       const open = await withScope(this.#pool, { tenantId }, async (db) =>
-        (await db.query("select id, user_id, message_id, model_id, price_effective_from from usage_ledger where status='reserved' and created_at < now() - interval '1 minute'")).rows);
+        (await db.query("select l.id, conversation_owner(l.conversation_id) as owner_id, l.message_id, l.model_id, l.price_effective_from from usage_ledger l where l.status='reserved' and l.created_at < now() - case l.purpose when 'summary' then interval '3 minutes' else interval '1 minute' end")).rows);
       for (const l of open) {
         if (this.#runs.has(l.message_id)) continue;
-        await withScope(this.#pool, { tenantId, userId: l.user_id }, async (db) => {
-          const m = (await db.query("select content, seq, conversation_id from messages where id=$1", [l.message_id])).rows[0];
-          const prior = m ? (await db.query("select role, content from messages where conversation_id=$1 and seq<$2 and superseded_at is null", [m.conversation_id, m.seq])).rows : [];
+        await withScope(this.#pool, { tenantId, userId: l.owner_id ?? undefined }, async (db) => {
+          const m = (await db.query("select content, context from messages where id=$1", [l.message_id])).rows[0];
           const prices = (await db.query("select * from model_prices where model_id=$1 and effective_from=$2", [l.model_id, l.price_effective_from])).rows;
-          const files = m ? (await db.query("select coalesce(sum(tokens),0)::int n from attachments where message_id in (select id from messages where conversation_id=$1 and seq<$2 and superseded_at is null)", [m.conversation_id, m.seq])).rows[0].n : 0;
-          const usage: Usage = { inputTokens: promptTokens("", prior) + files, outputTokens: estimateTokens(m?.content ?? ""), cacheReadTokens: 0, cacheWriteTokens: 0 };
+          const usage: Usage = { inputTokens: m?.context?.sent ?? 0, outputTokens: estimateTokens(m?.content ?? ""), cacheReadTokens: 0, cacheWriteTokens: 0 };
           await settle(db, l.id, { status: "settled", usage, costNano: costNano(prices, usage), estimated: true, durationMs: null });
           await db.query("update messages set status='error', error='El servidor se reinició durante la respuesta.' where id=$1 and status='streaming'", [l.message_id]);
         });

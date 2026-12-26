@@ -201,16 +201,22 @@ export function adminRoutes(app: FastifyInstance, s: Services) {
   });
 
   // Presupuestos
-  app.get("/settings", (req) => s.tx(req, async (db) => (await db.query("select max_request_nano, query_nano from tenants where id=$1", [req.ctx.tenantId])).rows[0]));
+  app.get("/settings", (req) => s.tx(req, async (db) => (await db.query("select max_request_nano, query_nano, file_retention_months from tenants where id=$1", [req.ctx.tenantId])).rows[0]));
   const nano = z.number().int().max(1e15);
   app.patch("/settings", (req) => {
-    const b = z.object({ maxRequestNano: nano.positive().optional(), queryNano: nano.positive().optional() }).parse(req.body);
+    const b = z.object({ maxRequestNano: nano.positive().optional(), queryNano: nano.positive().optional(), /** null = no eliminar */ fileRetentionMonths: z.number().int().min(1).max(120).nullable().optional() }).parse(req.body);
     return s.tx(req, async (db) => {
       await db.query("update tenants set max_request_nano=coalesce($2,max_request_nano), query_nano=coalesce($3,query_nano) where id=$1", [req.ctx.tenantId, b.maxRequestNano ?? null, b.queryNano ?? null]);
+      if (b.fileRetentionMonths !== undefined) await db.query("update tenants set file_retention_months=$2 where id=$1", [req.ctx.tenantId, b.fileRetentionMonths]);
       await audit(db, req.ctx, "settings.update", undefined, b);
       return { ok: true };
     });
   });
+  app.get("/storage", (req) => s.tx(req, async (db) => ({
+    s3: !!s.config.S3_BUCKET, retention_months: (await db.query("select file_retention_months m from tenants where id=$1", [req.ctx.tenantId])).rows[0].m,
+    /** Archivos por meses cumplidos de antigüedad, para saber a cuántos afecta un cambio. */
+    ages: (await db.query("select * from storage_summary() order by months")).rows,
+  })));
   app.put("/budgets", (req) => {
     const b = z.object({ scope: z.enum(["tenant", "department", "user"]), scopeId: uuid.nullish(), period: z.enum(["day", "month"]), limitNano: nano.nonnegative() }).parse(req.body);
     return s.tx(req, async (db) => {

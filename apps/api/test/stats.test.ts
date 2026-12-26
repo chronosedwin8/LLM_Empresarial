@@ -47,15 +47,3 @@ it("suma por departamento, persona, modelo, día y hora, en la zona horaria de l
   expect((await api("GET", "/admin/stats?from=2026-11-12&to=2026-11-10")).status).toBe(400);
   expect((await api("GET", "/admin/stats?from=2024-01-01&to=2026-11-10")).status).toBe(400);
 });
-
-it("cada persona ve solo sus creaciones", async () => {
-  const t = await makeTenant(["admin", "member"]);
-  const [admin, user] = await Promise.all(t.users.map((u) => client(app, u.email)));
-  const c = (await user!("POST", "/conversations")).body.id;
-  const r = await user!("POST", `/conversations/${c}/messages`, msg("[[web]]"));
-  await user!("GET", `/messages/${r.body.assistantMessageId}/stream`);
-  expect((await user!("GET", "/creations")).body).toEqual([expect.objectContaining({ conversation_id: c, title: "[[web]]", content: expect.stringContaining("saludo.html") })]);
-  expect((await admin!("GET", "/creations")).body).toEqual([]);
-  await user!("DELETE", `/conversations/${c}`);
-  expect((await user!("GET", "/creations")).body).toEqual([]);
-});

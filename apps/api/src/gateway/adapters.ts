@@ -55,10 +55,14 @@ export class BedrockConverseAdapter implements ProviderAdapter {
   }
   async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
     const messages = await Promise.all(req.messages.map(async (m) => ({ role: m.role, content: await this.#content(m) })));
+    // Todo lo anterior al último mensaje se repite igual en el siguiente: ahí va la marca de caché.
+    const point = { cachePoint: { type: "default" as const } };
+    const fixed = req.cache ? messages.at(-2) : undefined;
+    fixed?.content.push(point);
     const res = await this.#client.send(
       new ConverseStreamCommand({
         modelId: req.providerModelId,
-        system: [{ text: req.system }],
+        system: [{ text: req.system }, ...(req.cache && !fixed ? [point] : [])],
         messages,
         inferenceConfig: { maxTokens: req.maxOutputTokens },
         ...(req.reasoning && { additionalModelRequestFields: reasoningFields(req.reasoning, req.maxOutputTokens) }),

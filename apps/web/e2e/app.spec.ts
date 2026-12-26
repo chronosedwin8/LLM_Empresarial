@@ -126,7 +126,7 @@ test("móvil en tema oscuro: menú y ausencia de desborde", async ({ browser }) 
   await expect(page.getByRole("radio")).toHaveCount(0);
   await page.getByRole("button", { name: "Conversaciones" }).click();
   await expect(page.getByRole("link", { name: "Hola desde el móvil" })).toBeVisible();
-  for (const path of ["/c", "/creaciones", "/consumo", "/estadisticas", "/admin"]) {
+  for (const path of ["/c", "/biblioteca", "/consumo", "/estadisticas", "/admin"]) {
     await page.goto(path);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path).toBe(true);
   }
@@ -230,13 +230,18 @@ test("creaciones: ver una página aislada, su código y descargar archivos", asy
   const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Descargar calculo.py" }).click()]);
   expect(file.suggestedFilename()).toBe("calculo.py");
   expect(await readFile(await file.path(), "utf8")).toBe("total = 1 + 1\nprint(total)");
-  await page.getByRole("link", { name: "Creaciones" }).click();
-  await expect(page.getByRole("row")).toHaveCount(4);
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  await expect(page.getByLabel("Archivos", { exact: true }).getByRole("listitem")).toHaveCount(3);
   await page.getByRole("button", { name: "Ver saludo.html" }).click();
   await expect(page.frameLocator("iframe").getByRole("heading", { name: "Hola, Colegio" })).toBeVisible();
   await shot(page, "creaciones");
-  await page.getByLabel("Buscar creaciones").fill("python");
+  await page.getByRole("button", { name: "Cerrar" }).click();
+  await page.getByRole("button", { name: "Lista" }).click();
+  await expect(page.getByRole("row")).toHaveCount(4);
+  await page.getByLabel("Extensión").selectOption("py");
   await expect(page.getByRole("row")).toHaveCount(2);
+  const [saved] = await Promise.all([page.waitForEvent("download"), (async () => { await page.getByRole("button", { name: "calculo.py" }).click(); await page.getByRole("link", { name: "Descargar" }).click(); })()]);
+  expect(saved.suggestedFilename()).toBe("calculo.py");
 });
 
 test("estadísticas: filtros, gráfico, medida y archivo para Excel", async ({ page }) => {
@@ -312,10 +317,93 @@ test("imágenes: crear, modificar, seguir conversando y verla en creaciones", as
   await page.setViewportSize({ width: 390, height: 780 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole("link", { name: "Creaciones" }).click();
-  await expect(page.getByLabel("Imágenes").getByRole("img")).toHaveCount(2);
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  await page.getByLabel("Tipo").selectOption("image");
+  await expect(page.getByLabel("Archivos", { exact: true }).locator("img")).toHaveCount(2);
   await shot(page, "imagenes-creaciones");
   await page.getByRole("link", { name: "Administración" }).click();
   await page.getByRole("tab", { name: "Modelos" }).click();
   await expect(page.getByText("por imagen")).toBeVisible();
+});
+
+test("biblioteca: reutilizar, buscar, eliminar y conservar según la política", async ({ page }) => {
+  const t = await makeTenant();
+  await login(page, t.users[0]!.email);
+  await page.getByLabel("Elegir archivos").setInputFiles([
+    { name: "gastos.csv", mimeType: "text/csv", buffer: Buffer.from("area;valor\nPreescolar;1500\nBachillerato;2300") },
+    { name: "acta.txt", mimeType: "text/plain", buffer: Buffer.from("Acta de la reunión de transporte escolar.") }]);
+  await compose(page, "Revisa [[web]]");
+  await expect(page.getByRole("button", { name: "Ver saludo.html" })).toBeVisible();
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  const items = page.getByLabel("Archivos", { exact: true }).getByRole("listitem");
+  await expect(items).toHaveCount(5);
+  await shot(page, "biblioteca");
+  await page.getByRole("button", { name: "Adjuntados" }).click();
+  await expect(items).toHaveCount(2);
+  await page.getByLabel("Buscar archivos").fill("transporte");
+  await expect(items).toHaveCount(1);
+  // De la biblioteca a un chat nuevo.
+  await page.getByLabel("Elegir acta.txt").check();
+  await page.getByRole("button", { name: "Usar en un chat nuevo" }).click();
+  await expect(page.getByLabel("Archivos por enviar")).toContainText("acta.txt");
+  await page.getByRole("button", { name: "Quitar acta.txt" }).click();
+  // Y desde el chat.
+  await page.getByRole("button", { name: "Biblioteca" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Tipo").selectOption("sheet");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await dialog.getByRole("checkbox").check();
+  await shot(page, "selector");
+  await dialog.getByRole("button", { name: "Adjuntar (1)" }).click();
+  await compose(page, "Suma los valores");
+  await expect(page.getByLabel("Archivos adjuntos")).toContainText("gastos.csv");
+  await expect(page.locator(".prose")).toContainText("Respuesta simulada");
+
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  await expect(items).toHaveCount(5); // quitar acta.txt del mensaje no la borró
+  await page.getByLabel("Elegir gastos.csv").check();
+  await page.getByRole("button", { name: "Eliminar", exact: true }).click();
+  await page.getByRole("button", { name: "¿Eliminar para siempre?" }).click();
+  await expect(items).toHaveCount(4);
+  await page.goBack();
+  await expect(page.getByText("gastos.csv (eliminado)")).toBeVisible();
+
+  await page.getByRole("link", { name: "Administración" }).click();
+  await page.getByRole("tab", { name: "Archivos" }).click();
+  await expect(page.getByText("4 archivos guardados")).toBeVisible();
+  await expect(page.getByLabel("Eliminar los archivos con más de")).toHaveValue("6");
+  await page.getByLabel("Eliminar los archivos con más de").selectOption({ label: "12 meses" });
+  await shot(page, "conservacion");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText("Conservación de archivos guardada.")).toBeVisible();
+});
+
+test("compartir un chat: ambos lo ven y lo continúan", async ({ page, browser }) => {
+  const t = await makeTenant(["admin", "member"]);
+  await login(page, t.users[0]!.email);
+  const headers = { origin: "http://localhost:3100" };
+  const dept = (await (await page.request.post("/api/admin/departments", { data: { name: "Compras" }, headers })).json()).id;
+  for (const u of t.users) await page.request.patch(`/api/admin/users/${u.id}`, { data: { departmentIds: [dept] }, headers });
+  await compose(page, "Cotización [[web]]");
+  await expect(page.getByRole("button", { name: "Ver saludo.html" })).toBeVisible();
+  await page.getByRole("button", { name: "Compartir" }).click();
+  await page.getByRole("dialog").getByLabel("member").check();
+  await shot(page, "compartir");
+  await page.getByRole("dialog").getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText("Conversación compartida con tu equipo.")).toBeVisible();
+
+  const mate = await (await browser.newContext()).newPage();
+  await login(mate, t.users[1]!.email);
+  await mate.getByRole("link", { name: /Cotización/ }).click();
+  await expect(mate.getByText("Conversación de admin.")).toBeVisible();
+  await expect(mate.getByRole("button", { name: "Ver saludo.html" })).toBeVisible();
+  await expect(mate.getByRole("button", { name: /^(Compartir|Renombrar|Eliminar|Editar)$/ })).toHaveCount(0);
+  await compose(mate, "Agrega carpetas");
+  await expect(mate.getByText("Respuesta simulada.")).toBeVisible();
+  await shot(mate, "compartido");
+  // Quien compartió ve llegar el mensaje sin recargar.
+  await expect(page.getByRole("article", { name: "member" })).toContainText("Agrega carpetas", { timeout: 9000 });
+  await mate.getByRole("link", { name: "Biblioteca" }).click();
+  await mate.getByRole("button", { name: "Compartidos conmigo" }).click();
+  await expect(mate.getByLabel("Archivos", { exact: true }).getByRole("listitem")).toHaveCount(3);
 });

@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { api, date, modelCost, modelReads, usd } from "../api";
+import { api, date, int, modelCost, modelReads, size, usd } from "../api";
 import LimitsForm, { type Limits } from "../components/LimitsForm.vue";
 import { useSession } from "../session";
 const me = useSession().me!;
-const tabs = ["Usuarios", "Departamentos", "Modelos", "Presupuestos", "Auditoría"] as const;
+const tabs = ["Usuarios", "Departamentos", "Modelos", "Presupuestos", "Archivos", "Auditoría"] as const;
 const tab = ref<(typeof tabs)[number]>("Usuarios");
 const error = ref(""), notice = ref("");
 const users = ref<any[]>([]), invitations = ref<any[]>([]), departments = ref<any[]>([]), models = ref<any[]>([]), budgets = ref<any[]>([]), logs = ref<any[]>([]);
+interface Age { months: number; files: number; bytes: number }
+const storage = ref<{ s3: boolean; retention_months: number | null; ages: Age[] }>(), keep = ref<number | null>(6);
+const terms = computed(() => [...new Set([1, 3, 6, 12, 24, 36, 60, ...(storage.value?.retention_months ? [storage.value.retention_months] : [])])].sort((a, b) => a - b));
+const total = (list: Age[] = []) => ({ files: list.reduce((n, a) => n + a.files, 0), bytes: list.reduce((n, a) => n + a.bytes, 0) });
+const stored = computed(() => total(storage.value?.ages));
+const expired = computed(() => total(keep.value === null ? [] : storage.value?.ages.filter((a) => a.months >= keep.value!)));
+const saveKeep = () => run(async () => { await api("PATCH", "/admin/settings", { fileRetentionMonths: keep.value }); notice.value = "Conservación de archivos guardada."; });
 const maxRequest = ref(0), queryUsd = ref(0);
 const roles: Record<string, string> = { admin: "Administrador", manager: "Responsable", member: "Miembro" };
 const scopes: Record<string, string> = { tenant: "Organización", department: "Departamento", user: "Usuario" };
@@ -15,12 +22,14 @@ const actions: Record<string, string> = {
   "auth.login": "Inició sesión", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
   "department.create": "Creó departamento", "department.rename": "Renombró departamento", "department.update": "Cambió departamento", "model.test": "Comprobó modelo", "department.delete": "Eliminó departamento", "model.update": "Cambió modelo",
   "budget.set": "Fijó presupuesto", "budget.delete": "Eliminó presupuesto", "settings.update": "Cambió ajustes", "conversation.delete": "Eliminó conversación",
+  "conversation.share": "Cambió con quién comparte una conversación", "file.share": "Cambió con quién comparte un archivo", "file.delete": "Eliminó archivos",
 };
 
 async function load() {
   const [u, d, m] = await Promise.all([api("GET", "/admin/users"), api("GET", "/admin/departments"), api("GET", "/admin/models")]);
   users.value = u.users; invitations.value = u.invitations; departments.value = d; models.value = m;
   if (tab.value === "Presupuestos") { budgets.value = (await api("GET", "/usage")).budgets; const st = await api("GET", "/admin/settings"); maxRequest.value = st.max_request_nano / 1e9; queryUsd.value = st.query_nano / 1e9; }
+  if (tab.value === "Archivos") { storage.value = await api("GET", "/admin/storage"); keep.value = storage.value!.retention_months; }
   if (tab.value === "Auditoría") logs.value = await api("GET", "/admin/audit");
 }
 /** Ejecuta un cambio y siempre recarga, para que los controles reflejen el estado guardado. */
@@ -149,6 +158,16 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
         <p class="w-full text-xs text-muted">Los responsables y miembros ven consultas en lugar de dólares. Cambiar el valor también recalcula lo que ven del consumo anterior.</p></form>
     </template>
 
+    <template v-if="tab === 'Archivos' && storage">
+      <form class="card max-w-xl space-y-3 p-4" @submit.prevent="saveKeep">
+        <label class="block"><span class="label">Eliminar los archivos con más de</span>
+          <select v-model="keep" class="field"><option v-for="n in terms" :key="n" :value="n">{{ n === 1 ? "1 mes" : `${n} meses` }}</option><option :value="null">No eliminar nunca</option></select></label>
+        <p class="text-sm text-muted">Cuenta desde que se subió o se creó cada archivo. Se borra el archivo de la biblioteca de su dueño y de los chats que lo usan; los mensajes se conservan.</p>
+        <p v-if="expired.files" class="rounded-md bg-warn px-3 py-2 text-sm text-warn-ink">{{ expired.files === 1 ? "1 archivo ya supera" : `${int(expired.files)} archivos ya superan` }} ese plazo ({{ size(expired.bytes) }}). Se eliminará en la próxima hora y no se podrá recuperar.</p>
+        <button class="btn btn-main" :disabled="keep === storage.retention_months">Guardar</button>
+      </form>
+      <p class="text-sm text-muted">{{ stored.files === 1 ? "1 archivo guardado" : `${int(stored.files)} archivos guardados` }}, {{ size(stored.bytes) }}, en {{ storage.s3 ? "Amazon S3" : "el disco de este servidor" }}.</p>
+    </template>
     <div v-if="tab === 'Auditoría'" class="card overflow-x-auto"><table class="table"><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
       <tr v-for="l in logs" :key="l.id"><td class="whitespace-nowrap">{{ date(l.created_at) }}</td><td>{{ l.user_name }}</td><td>{{ actions[l.action] ?? l.action }}</td><td><code class="break-all text-xs text-muted">{{ Object.keys(l.detail).length ? JSON.stringify(l.detail) : "" }}</code></td></tr></tbody></table></div>
   </div></div>

@@ -1,5 +1,3 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { HttpError } from "../errors.ts";
 import { imageFormat } from "../gateway/images.ts";
@@ -73,24 +71,5 @@ export async function prepare(rawName: string, bytes: Uint8Array): Promise<Prepa
   return { name, kind: "text", format, pages: result.pages, content, tokens: estimateTokens(content) + 20 };
 }
 
-/** Originales en disco local; la interfaz permite cambiar a S3 al desplegar. */
-export class FileStore {
-  root: string;
-  constructor(root: string) { this.root = root; }
-  #path(tenantId: string, id: string) { return join(this.root, tenantId, id); }
-  async put(tenantId: string, id: string, bytes: Uint8Array) {
-    await mkdir(join(this.root, tenantId), { recursive: true });
-    await writeFile(this.#path(tenantId, id), bytes, { flag: "wx" });
-  }
-  get(tenantId: string, id: string): Promise<Uint8Array> { return readFile(this.#path(tenantId, id)); }
-  /** Borra originales cuyo registro ya no existe. Ignora los recientes: pueden estar a medio guardar. */
-  async prune(live: Set<string>) {
-    for (const tenant of await readdir(this.root).catch(() => [] as string[]))
-      for (const id of await readdir(join(this.root, tenant))) {
-        const p = this.#path(tenant, id);
-        if (!live.has(`${tenant}/${id}`) && (await stat(p)).mtimeMs < Date.now() - 3600_000) await rm(p, { force: true });
-      }
-  }
-}
 export const wrapFile = (name: string, content: string) =>
   `<archivo nombre="${name}">\n${content.replace(/<(\/?)archivo/gi, "‹$1archivo")}\n</archivo>`;

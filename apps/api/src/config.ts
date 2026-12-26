@@ -13,6 +13,13 @@ const schema = z.object({
   GEMINI_API_KEY: z.string().trim().optional(),
   MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8192),
   FILES_DIR: z.string().default(fileURLToPath(new URL("../../../data/files", import.meta.url))),
+  /** Con S3_BUCKET los archivos se guardan en S3; sin él, en FILES_DIR. En EC2 bastan el bucket y el rol de la instancia. */
+  S3_BUCKET: z.string().trim().default(""),
+  S3_REGION: z.string().trim().default(""),
+  S3_ACCESS_KEY_ID: z.string().trim().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().trim().default(""),
+  /** Solo para un servicio compatible con S3 o para pruebas. */
+  S3_ENDPOINT: z.string().trim().default(""),
   WEB_DIST: z.string().optional(),
 });
 export type Config = z.infer<typeof schema>;

@@ -12,7 +12,7 @@ export function usageRoutes(app: FastifyInstance, s: Services) {
     const args = [days, s.simulated, role, userId, departmentIds];
     const where = `l.created_at > now() - make_interval(days => $1) and l.simulated = $2 and l.status <> 'released'
       and ($3 = 'admin' or l.user_id = $4 or ($3 = 'manager' and l.department_id = any($5::uuid[])))`;
-    const sums = `count(*)::int as requests, coalesce(sum(l.cost_nano),0)::bigint as cost_nano,
+    const sums = `count(*) filter (where l.purpose='chat')::int as requests, coalesce(sum(l.cost_nano),0)::bigint as cost_nano,
       coalesce(sum(l.input_tokens + l.cache_read_tokens + l.cache_write_tokens),0)::bigint as input_tokens, coalesce(sum(l.output_tokens),0)::bigint as output_tokens`;
     return s.tx(req, async (db) => {
       const group = async (label: string, join = "") =>

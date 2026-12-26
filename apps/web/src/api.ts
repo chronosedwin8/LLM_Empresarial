@@ -14,7 +14,11 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   }
   return data;
 }
-export interface FileInfo { id: string; name: string; kind: "text" | "image" | "pdf"; format: string; size_bytes: number; pages: number | null; tokens: number }
+export interface FileInfo { id: string; name: string; kind: "text" | "image" | "pdf"; format: string; size_bytes: number; pages: number | null; tokens: number; deleted?: boolean }
+export interface LibraryFile extends FileInfo { origin: "upload" | "generated"; created_at: string; snippet: string; own: boolean; owner: string; shared: boolean; conversation_id: string | null; conversation: string | null; expires_at: string | null }
+/** Archivos elegidos en la biblioteca que esperan al próximo mensaje del chat. */
+export const carried: { files: FileInfo[] } = { files: [] };
+export const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toLocaleString("es-CO", { maximumFractionDigits: 1 })} MB`);
 export async function upload(file: File): Promise<FileInfo> {
   if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "too_large", "El archivo supera el máximo de 20 MB.");
   let res: Response;

@@ -19,7 +19,8 @@ async function copy() { try { await navigator.clipboard.writeText(file.value.tex
         <button v-if="tab === 'view' && file.kind !== 'document'" class="link" @click="box?.requestFullscreen()">Pantalla completa</button>
       </template>
       <button class="link" @click="copy">{{ copied ? "Copiado" : "Copiar" }}</button>
-      <button class="link" @click="save(file.name, file.text)">Descargar</button>
+      <a v-if="file.href" class="link" :href="file.href" :download="file.name">Descargar</a>
+      <button v-else class="link" @click="save(file.name, file.text)">Descargar</button>
       <button class="link" @click="emit('close')">Cerrar</button>
     </div>
     <template v-if="tab === 'view' && file.kind">
@@ -27,6 +28,6 @@ async function copy() { try { await navigator.clipboard.writeText(file.value.tex
       <!-- Sin allow-same-origin: lo generado no puede leer la sesión ni la aplicación. -->
       <iframe v-else ref="box" :key="source" class="min-h-0 w-full flex-1 bg-white" sandbox="allow-scripts allow-forms allow-modals" allowfullscreen referrerpolicy="no-referrer" :srcdoc="source" :title="`Vista previa de ${file.name}`" />
     </template>
-    <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">{{ file.text }}</pre>
+    <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{{ file.text }}</pre>
   </aside>
 </template>

@@ -19,6 +19,8 @@ it("ninguna tabla con tenant_id deja leer, modificar ni insertar en otra organiz
   const conv = (await api("POST", "/conversations")).body;
   const sent = (await api("POST", `/conversations/${conv.id}/messages`, msg("hola", { fileIds: [await file()] }))).body;
   await api("GET", `/messages/${sent.assistantMessageId}/stream`);
+  const kept = (await api("POST", "/conversations")).body;
+  expect((await api("PUT", `/conversations/${kept.id}/shares`, { departments: [dept.id], users: [] })).status).toBe(200);
 
   const tables: string[] = (await pool.query(
     "select c.table_name from information_schema.columns c join pg_class k on k.relname=c.table_name and k.relkind='r' where column_name='tenant_id' and table_schema='public'")).rows.map((r: { table_name: string }) => r.table_name);

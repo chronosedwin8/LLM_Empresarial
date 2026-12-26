@@ -42,7 +42,7 @@ it("crea una imagen, la guarda, la cobra y la muestra en creaciones", async () =
   expect(m.cost_nano).toBeLessThan(COST * 1.01);
   expect(c.model_id).toBeNull();
   expect((await api("GET", `/files/${m.files[0].id}`)).status).toBe(200);
-  expect((await api("GET", "/creations")).body[0]).toMatchObject({ conversation_id: id, images: [{ name: "un-volcan-al-amanecer.png" }] });
+  expect((await api("GET", "/files?origin=generated&type=image")).body.files).toMatchObject([{ conversation_id: id, name: "un-volcan-al-amanecer.png", own: true }]);
   // Seguir conversando no devuelve la imagen al modelo de texto, que sí sabe dónde se crean.
   expect((await send(api, id, msg("gracias"))).status).toBe(200);
   expect(seen[1]!.messages.flatMap((x) => x.files ?? [])).toHaveLength(0);

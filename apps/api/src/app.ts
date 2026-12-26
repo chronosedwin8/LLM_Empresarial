@@ -15,7 +15,9 @@ import { authRoutes } from "./routes/auth.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { fileRoutes } from "./routes/files.ts";
-import { FileStore } from "./files/files.ts";
+import { maintain } from "./files/library.ts";
+import { createStore, type FileStore } from "./files/store.ts";
+import { shareRoutes } from "./routes/shares.ts";
 import { statsRoutes } from "./routes/stats.ts";
 import { usageRoutes } from "./routes/usage.ts";
 
@@ -43,11 +45,11 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
   const app = Fastify({ logger: opts.logger ?? true, genReqId: () => randomUUID(), bodyLimit: 2 * 1024 * 1024 });
   const pool = createPool(config.DATABASE_URL);
   pool.on("error", (err) => app.log.error({ err }, "conexión inactiva perdida"));
-  const files = new FileStore(config.FILES_DIR);
-  const runs = new RunManager(pool, app.log, files);
+  const files = createStore(config);
+  const simulated = config.INFERENCE_MODE !== "live", adapterFor = opts.adapterFor ?? createAdapters(config);
+  const runs = new RunManager(pool, app.log, files, { simulated, adapterFor });
   const s: Services = {
-    config, pool, runs, files, simulated: config.INFERENCE_MODE !== "live",
-    adapterFor: opts.adapterFor ?? createAdapters(config),
+    config, pool, runs, files, simulated, adapterFor,
     tx: (req, fn) => withScope(pool, req.ctx, fn),
   };
 
@@ -81,6 +83,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     chatRoutes(r, s);
     usageRoutes(r, s);
     fileRoutes(r, s);
+    shareRoutes(r, s);
     await r.register(async (a) => {
       a.addHook("onRequest", async (req) => {
         if (req.ctx.role !== "admin") throw new HttpError(403, "forbidden", "Requiere permisos de administrador.");
@@ -98,15 +101,12 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
 
   const sweep = () => runs.sweep().catch((err) => app.log.error({ err }, "falló la conciliación de reservas"));
   const timer = setInterval(sweep, 60_000).unref();
-  const clean = async () => {
-    for (const u of (await pool.query("select * from stale_uploads()")).rows)
-      await withScope(pool, { tenantId: u.tenant_id, userId: u.user_id }, (db) => db.query("delete from attachments where id=$1 and message_id is null", [u.id]));
-    await s.files.prune(new Set((await pool.query("select * from live_files()")).rows.map((f) => `${f.tenant_id}/${f.id}`)));
-  };
-  const cleaner = setInterval(() => void clean().catch((err) => app.log.error({ err }, "falló la limpieza de archivos")), 3600_000).unref();
+  const failed = (err: unknown) => app.log.error({ err }, "falló el mantenimiento de archivos");
+  const clean = () => void maintain(pool, files, failed).catch(failed);
+  const first = setTimeout(clean, 20_000).unref(), cleaner = setInterval(clean, 3600_000).unref();
   app.addHook("onReady", async () => { await sweep(); });
   // preClose: los streams SSE abiertos terminan antes de que Fastify espere a las conexiones.
-  app.addHook("preClose", async () => { clearInterval(timer); clearInterval(cleaner); await runs.shutdown(); });
+  app.addHook("preClose", async () => { clearInterval(timer); clearInterval(cleaner); clearTimeout(first); await runs.shutdown(); });
   app.addHook("onClose", async () => { await pool.end(); });
   app.decorate("services", s);
   return app;

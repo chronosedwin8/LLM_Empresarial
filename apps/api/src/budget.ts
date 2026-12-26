@@ -23,6 +23,8 @@ export async function budgetStatus(db: Db, simulated: boolean, only?: { tenantId
 export interface Reservation {
   tenantId: string; userId: string; departmentId: string | null; conversationId: string; messageId: string;
   idempotencyKey: string; modelId: string; prices: PriceTier[]; simulated: boolean; amountNano: number;
+  /** Un resumen automático cuesta, pero no cuenta como consulta de la persona. */
+  purpose?: "chat" | "summary";
 }
 
 /** Serializa las reservas de la organización con lockTenant; debe ir en la misma transacción. */
@@ -43,9 +45,9 @@ async function check(db: Db, r: { tenantId: string; userId: string; departmentId
 export async function reserve(db: Db, r: Reservation): Promise<string> {
   await check(db, r, r.amountNano);
   const { rows } = await db.query(
-    `insert into usage_ledger (tenant_id,user_id,department_id,conversation_id,message_id,idempotency_key,model_id,price_effective_from,simulated,reserved_nano)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
-    [r.tenantId, r.userId, r.departmentId, r.conversationId, r.messageId, r.idempotencyKey, r.modelId, r.prices[0]!.effective_from, r.simulated, r.amountNano],
+    `insert into usage_ledger (tenant_id,user_id,department_id,conversation_id,message_id,idempotency_key,model_id,price_effective_from,simulated,reserved_nano,purpose)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+    [r.tenantId, r.userId, r.departmentId, r.conversationId, r.messageId, r.idempotencyKey, r.modelId, r.prices[0]!.effective_from, r.simulated, r.amountNano, r.purpose ?? "chat"],
   );
   return rows[0].id;
 }

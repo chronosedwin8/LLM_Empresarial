@@ -11,8 +11,8 @@ import type { ProviderAdapter } from "../src/gateway/types.ts";
 export const PASSWORD = "clave-de-prueba-123";
 const hash = await hashPassword(PASSWORD);
 
-export const makeApp = (adapter: ProviderAdapter = new SimulatedAdapter(0), mode = "simulated") =>
-  buildApp(loadConfig({ DATABASE_URL: process.env.TEST_DATABASE_URL, APP_ORIGIN: "http://localhost:5173", INFERENCE_MODE: mode, FILES_DIR: join(tmpdir(), "aiw-test-files"), MAX_OUTPUT_TOKENS: "1000" }),
+export const makeApp = (adapter: ProviderAdapter = new SimulatedAdapter(0), mode = "simulated", env: Record<string, string> = {}) =>
+  buildApp(loadConfig({ DATABASE_URL: process.env.TEST_DATABASE_URL, APP_ORIGIN: "http://localhost:5173", INFERENCE_MODE: mode, FILES_DIR: join(tmpdir(), "aiw-test-files"), MAX_OUTPUT_TOKENS: "1000", ...env }),
     { adapterFor: () => adapter, logger: false });
 export type App = Awaited<ReturnType<typeof makeApp>>;
 

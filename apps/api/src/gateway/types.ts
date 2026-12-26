@@ -10,7 +10,7 @@ export const LEVELS = ["off", "low", "medium", "high"] as const;
 export type Level = (typeof LEVELS)[number];
 /** `style` indica cómo pide cada proveedor el razonamiento; `min` es su nivel más bajo. */
 export interface Reasoning { style: string; level: Level; min: Level }
-export interface Capabilities { image_input?: boolean; pdf_input?: boolean; /** Crea imágenes en lugar de conversar. */ image_output?: boolean; /** Razona siempre, sin ajuste. */ reasoning?: boolean; reasoning_style?: string; reasoning_levels?: Level[]; reasoning_default?: Level }
+export interface Capabilities { image_input?: boolean; pdf_input?: boolean; /** Crea imágenes en lugar de conversar. */ image_output?: boolean; /** Razona siempre, sin ajuste. */ reasoning?: boolean; reasoning_style?: string; reasoning_levels?: Level[]; reasoning_default?: Level; /** Mínimo de tokens iniciales que el proveedor puede recordar unos minutos a menor precio. */ prompt_cache?: number }
 export const reasoningFor = (c: Capabilities, level = c.reasoning_default): Reasoning | undefined =>
   c.reasoning_style && level ? { style: c.reasoning_style, level, min: c.reasoning_levels![0]! } : undefined;
 /** Lo que un modelo razona también cuenta como salida: necesita más margen para llegar a escribir la respuesta. */
@@ -21,6 +21,8 @@ export interface ChatRequest {
   messages: ChatMessage[];
   maxOutputTokens: number;
   reasoning?: Reasoning;
+  /** Marca lo anterior al último mensaje para que el proveedor lo reutilice en el siguiente. */
+  cache?: boolean;
   /** Proporción de la imagen que se pide. */
   aspect?: string;
   signal: AbortSignal;
@@ -47,6 +49,9 @@ export function costNano(tiers: PriceTier[], u: Usage): number {
   if (!t) throw new Error("Modelo sin precio");
   return u.inputTokens * t.input_nano + u.outputTokens * t.output_nano + u.cacheReadTokens * t.cache_read_nano + u.cacheWriteTokens * t.cache_write_nano;
 }
+/** Costo máximo posible: guardar en caché puede costar más que enviar normalmente. */
+export const ceilingNano = (tiers: PriceTier[], input: number, outputTokens: number, cache = false) =>
+  Math.max(costNano(tiers, { inputTokens: input, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 }), cache ? costNano(tiers, { inputTokens: 0, outputTokens, cacheReadTokens: 0, cacheWriteTokens: input }) : 0);
 /** Mayor salida, hasta `wanted`, cuyo costo cabe en `nano` junto con la entrada. */
 export function fitOutput(tiers: PriceTier[], inputTokens: number, wanted: number, nano: number) {
   const cost = (outputTokens: number) => costNano(tiers, { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 });

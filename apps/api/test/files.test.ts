@@ -98,10 +98,21 @@ it("los archivos llegan al modelo, persisten al editar y son privados", async ()
   c = (await a.api("GET", `/conversations/${id}`)).body;
   expect(c.messages[0]).toMatchObject({ content: "Resume mejor" });
   expect(c.messages[0].files).toHaveLength(2);
-  expect((await a.send(await a.conv(), msg("reusar", { fileIds: [text.id] }))).status).toBe(400);
-  expect((await a.api("GET", `/files/${image.id}`)).status).toBe(200);
+  // El mismo archivo sirve en otro chat y sobrevive a la conversación, hasta que se borra de la biblioteca.
+  const second = await a.conv();
+  expect((await a.send(second, msg("reusar", { fileIds: [text.id] }))).status).toBe(200);
+  expect(seen!.messages[0]!.content).toContain("notas.txt");
   await a.api("DELETE", `/conversations/${id}`);
-  expect((await a.api("GET", `/files/${image.id}`)).status).toBe(404);
+  expect((await a.api("GET", `/files/${image.id}`)).status).toBe(200);
+  await a.api("DELETE", `/files/${text.id}`); // quitar del mensaje no borra lo ya usado
+  expect((await a.api("GET", `/files/${text.id}`)).status).toBe(200);
+  expect((await b.api("POST", "/files/delete", { ids: [text.id] })).status).toBe(404);
+  expect((await a.api("POST", "/files/delete", { ids: [text.id, image.id] })).body).toEqual({ deleted: 2 });
+  expect((await a.api("GET", `/files/${text.id}`)).status).toBe(404);
+  expect((await a.api("GET", `/conversations/${second}`)).body.messages[0].files).toMatchObject([{ name: "notas.txt", deleted: true }]);
+  await a.send(second, msg("¿y ahora?"));
+  expect(JSON.stringify(seen!.messages)).toContain("[Archivo eliminado: notas.txt]");
+  expect((await a.send(await a.conv(), msg("reusar", { fileIds: [text.id] }))).body.error.code).toBe("invalid_file");
 });
 
 it("cada modelo recibe solo los formatos que admite", async () => {

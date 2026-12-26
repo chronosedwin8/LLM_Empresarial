@@ -1,31 +1,13 @@
 import DOMPurify from "dompurify";
 import { marked, Renderer } from "marked";
 
-export interface Creation { name: string; lang: string; text: string; /** null = solo código y descarga. */ kind: "page" | "drawing" | "document" | null; named: boolean }
-const EXT: Record<string, string> = { python: "py", py: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts", jsx: "jsx", tsx: "tsx", vue: "vue", html: "html", css: "css", svg: "svg", sql: "sql", json: "json", xml: "xml", yaml: "yaml", yml: "yml", csv: "csv", markdown: "md", md: "md", java: "java", c: "c", cpp: "cpp", "c++": "cpp", csharp: "cs", cs: "cs", "c#": "cs", php: "php", ruby: "rb", go: "go", rust: "rs", kotlin: "kt", swift: "swift", r: "r", bash: "sh", sh: "sh", shell: "sh", powershell: "ps1", ps1: "ps1", batch: "bat", bat: "bat", vba: "bas", vb: "vb", ini: "ini", toml: "toml" };
-const NAMES: Record<string, string> = { html: "Página web", svg: "Dibujo", md: "Documento", py: "Python", js: "JavaScript", ts: "TypeScript", css: "Estilos CSS", sql: "SQL", csv: "Datos CSV", json: "JSON", sh: "Script", ps1: "PowerShell", bas: "Macro VBA", txt: "Texto" };
+import { describe, extract, fromFile, isFile, type Creation } from "../../api/src/files/creations";
+export { extract, fromFile, isFile, type Creation };
 
-function describe(info: string | undefined, text: string, position: number): Creation {
-  const [first = "", ...rest] = (info ?? "").trim().split(/\s+/);
-  const lang = first.toLowerCase();
-  const given = rest.join(" ").match(/[\p{L}\d_-]+(?:\.[\w-]+)+/u)?.[0];
-  const svg = lang === "svg" || (["", "xml", "html"].includes(lang) && /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(text));
-  const ext = svg ? "svg" : given?.split(".").pop()?.toLowerCase() ?? EXT[lang] ?? "txt";
-  const kind = ext === "svg" ? "drawing" : ext === "html" || ext === "htm" ? "page" : ext === "md" ? "document" : null;
-  // Muchos modelos no ponen nombre: el título de la página sirve para reconocerla.
-  const title = kind === "page" ? text.match(/<title>([^<]+)/i)?.[1]?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) : "";
-  return { name: given ?? (title ? `${title}.${ext}` : undefined) ?? `${kind ? { page: "pagina", drawing: "dibujo", document: "documento" }[kind] : "archivo"}-${position + 1}.${ext}`, lang, text, kind, named: !!given };
-}
-export const kindLabel = (c: Creation) => { const ext = c.name.split(".").pop()!.toLowerCase(); return NAMES[ext] ?? ext.toUpperCase(); };
+const NAMES: Record<string, string> = { html: "Página web", svg: "Dibujo", md: "Documento", docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", png: "Imagen PNG", jpeg: "Imagen JPG", jpg: "Imagen JPG", webp: "Imagen WEBP", gif: "Imagen GIF", py: "Python", js: "JavaScript", ts: "TypeScript", css: "Estilos CSS", sql: "SQL", csv: "Datos CSV", json: "JSON", sh: "Script", ps1: "PowerShell", bas: "Macro VBA", txt: "Texto" };
 
-/** Archivos de una respuesta, en el mismo orden en que se dibujan. */
-export function extract(content: string): Creation[] {
-  const found: Creation[] = [];
-  marked.walkTokens(marked.lexer(content, { gfm: true }), (t) => { if (t.type === "code") found.push(describe(t.lang, t.text, found.length)); });
-  return found;
-}
-/** Para la galería: descarta fragmentos sueltos, como una fórmula o un comando. */
-export const isFile = (c: Creation) => c.named || !!c.kind || (!!EXT[c.lang] && c.text.split("\n").length >= 5);
+export const formatLabel = (ext: string) => NAMES[ext] ?? ext.toUpperCase();
+export const kindLabel = (c: Creation) => formatLabel(c.name.split(".").pop()!.toLowerCase());
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img", "video", "audio"], FORBID_ATTR: ["style"] });

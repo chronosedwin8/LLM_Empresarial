@@ -12,7 +12,7 @@ async function logout() { await s.logout(); await router.push("/entrar"); }
       <span class="font-semibold">AI Workspace</span>
       <span class="hidden text-muted sm:inline">{{ s.me.org }}</span>
       <nav class="flex flex-wrap gap-1" aria-label="Principal">
-        <RouterLink v-for="[to, label] in [['/c', 'Chat'], ['/creaciones', 'Creaciones'], ['/consumo', 'Consumo'], ...(s.me.role === 'admin' ? [['/estadisticas', 'Estadísticas'], ['/admin', 'Administración']] : [])]" :key="to" :to="to!"
+        <RouterLink v-for="[to, label] in [['/c', 'Chat'], ['/biblioteca', 'Biblioteca'], ['/consumo', 'Consumo'], ...(s.me.role === 'admin' ? [['/estadisticas', 'Estadísticas'], ['/admin', 'Administración']] : [])]" :key="to" :to="to!"
           class="rounded-md px-2.5 py-1 hover:bg-soft" :class="{ 'bg-soft font-medium': $route.path.split('/')[1] === to!.slice(1) }">{{ label }}</RouterLink>
       </nav>
       <span v-if="s.me.simulated" class="rounded bg-warn px-2 py-0.5 text-xs text-warn-ink">Modo simulado: sin costo en AWS</span>

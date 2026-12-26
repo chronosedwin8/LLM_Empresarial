@@ -18,7 +18,8 @@
         "low",
         "medium"
       ],
-      "reasoning_default": "off"
+      "reasoning_default": "off",
+      "prompt_cache": 1024
     },
     "notes": "AWS lo mantiene activo, sin fecha de retiro (revisado el 25-dic-2026). Si lo retira, avisa con al menos 6 meses.",
     "prices": [
@@ -54,7 +55,8 @@
     "capabilities": {
       "streaming": true,
       "image_input": true,
-      "pdf_input": true
+      "pdf_input": true,
+      "prompt_cache": 1024
     },
     "notes": "",
     "prices": [
@@ -81,7 +83,8 @@
     "capabilities": {
       "streaming": true,
       "image_input": false,
-      "pdf_input": false
+      "pdf_input": false,
+      "prompt_cache": 1024
     },
     "notes": "",
     "prices": [
@@ -445,7 +448,8 @@
         "medium",
         "high"
       ],
-      "reasoning_default": "off"
+      "reasoning_default": "off",
+      "prompt_cache": 4096
     },
     "notes": "",
     "prices": [
@@ -480,7 +484,8 @@
         "medium",
         "high"
       ],
-      "reasoning_default": "off"
+      "reasoning_default": "off",
+      "prompt_cache": 1024
     },
     "notes": "",
     "prices": [
