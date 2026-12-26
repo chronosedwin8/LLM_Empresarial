@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f6f8f8; --panel: #ffffff; --side: #ebf0f0; --line: #d5dede; --ink: #15211f; --muted: #566664;
+  --accent: #0f5c5c; --accent-ink: #ffffff; --soft: #dcebea; --danger: #a32d2d; --warn-bg: #fdf1d7; --warn-ink: #6b4700;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111817; --panel: #18211f; --side: #0d1312; --line: #2c3a38; --ink: #e6eeec; --muted: #98aaa7;
+    --accent: #5dbdb5; --accent-ink: #08201e; --soft: #1f3331; --danger: #f08c8c; --warn-bg: #3a2d10; --warn-ink: #f3d58f;
+  }
+}
+@theme inline {
+  --color-bg: var(--bg); --color-panel: var(--panel); --color-side: var(--side); --color-line: var(--line);
+  --color-ink: var(--ink); --color-muted: var(--muted); --color-accent: var(--accent); --color-accent-ink: var(--accent-ink);
+  --color-soft: var(--soft); --color-danger: var(--danger); --color-warn: var(--warn-bg); --color-warn-ink: var(--warn-ink);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+@layer base {
+  html, body, #app { height: 100%; }
+  body { @apply bg-bg text-ink; }
+  button, select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+@layer components {
+  .btn { @apply inline-flex items-center justify-center rounded-md border border-line bg-panel px-3 py-1.5 text-sm hover:bg-soft; }
+  .btn-main { @apply border-accent bg-accent font-medium text-accent-ink hover:bg-accent hover:opacity-90; }
+  .link { @apply rounded px-1.5 py-1 text-xs text-muted hover:bg-soft hover:text-ink; }
+  .field { @apply w-full rounded-md border border-line bg-panel px-3 py-2 text-sm; }
+  .label { @apply mb-1 block text-sm font-medium; }
+  .card { @apply rounded-lg border border-line bg-panel; }
+  .error { @apply text-sm text-danger; }
+  .table { @apply w-full text-left text-sm; }
+  .table th { @apply border-b border-line px-3 py-2 font-medium text-muted; }
+  .table td { @apply border-b border-line px-3 py-2 align-top; }
+  .table tr:last-child td { @apply border-b-0; }
+  .num { text-align: right !important; font-variant-numeric: tabular-nums; }
+}
+.prose { line-height: 1.65; overflow-wrap: anywhere; }
+.prose > * + * { margin-top: .8em; }
+.prose :is(h1,h2,h3,h4) { font-weight: 600; line-height: 1.3; margin-top: 1.3em; }
+.prose h1 { font-size: 1.35em; } .prose h2 { font-size: 1.2em; } .prose h3 { font-size: 1.05em; }
+.prose ul { list-style: disc; padding-left: 1.4em; } .prose ol { list-style: decimal; padding-left: 1.6em; }
+.prose blockquote { border-left: 2px solid var(--line); padding-left: 1em; color: var(--muted); }
+.prose code { font-family: "Cascadia Code", Consolas, monospace; font-size: .88em; background: var(--soft); padding: .1em .35em; border-radius: 4px; }
+.prose pre { background: var(--side); border: 1px solid var(--line); border-radius: 8px; padding: .9em 1em; overflow-x: auto; }
+.prose pre code { background: none; padding: 0; }
+.prose a { color: var(--accent); text-decoration: underline; }
+.prose table { display: block; overflow-x: auto; border-collapse: collapse; }
+.prose :is(td,th) { border: 1px solid var(--line); padding: .4em .7em; }
+.prose .file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.prose .file-bar { display: flex; align-items: center; gap: .25rem; padding: .3rem .5rem .3rem 1rem; font-size: .8em; border-bottom: 1px solid var(--line); }
+.prose .file-bar span { margin-right: auto; font-weight: 500; }
+.prose .file pre { border: 0; border-radius: 0; max-height: 24rem; }

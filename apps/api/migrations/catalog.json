@@ -1,0 +1,560 @@
+[
+  {
+    "id": "nova-2-lite",
+    "provider": "amazon",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.amazon.nova-2-lite-v1:0",
+    "display_name": "Amazon Nova 2 Lite",
+    "description": "Propósito general: correos, resúmenes y lectura de archivos.",
+    "context_window": 1000000,
+    "max_output_tokens": 64000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": true,
+      "reasoning_style": "nova",
+      "reasoning_levels": [
+        "off",
+        "low",
+        "medium"
+      ],
+      "reasoning_default": "off"
+    },
+    "notes": "AWS lo mantiene activo, sin fecha de retiro (revisado el 25-dic-2026). Si lo retira, avisa con al menos 6 meses.",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T00:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 330,
+        "output_nano": 2750,
+        "cache_read_nano": 330,
+        "cache_write_nano": 330,
+        "source": "Consola de Bedrock, 25-dic-2026. Caché sin verificar: se cobra como entrada."
+      },
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 300,
+        "output_nano": 2500,
+        "cache_read_nano": 75,
+        "cache_write_nano": 0,
+        "source": "Lista oficial de precios de AWS, perfil global"
+      }
+    ]
+  },
+  {
+    "id": "nova-pro",
+    "provider": "amazon",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "us.amazon.nova-pro-v1:0",
+    "display_name": "Amazon Nova Pro",
+    "description": "Documentos que exigen más precisión: contratos, facturas e imágenes.",
+    "context_window": 300000,
+    "max_output_tokens": 10000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": true
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 800,
+        "output_nano": 3200,
+        "cache_read_nano": 200,
+        "cache_write_nano": 0,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "nova-micro",
+    "provider": "amazon",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "us.amazon.nova-micro-v1:0",
+    "display_name": "Amazon Nova Micro",
+    "description": "Textos cortos: clasificar, corregir y resumir mensajes.",
+    "context_window": 128000,
+    "max_output_tokens": 10000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": false,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 35,
+        "output_nano": 140,
+        "cache_read_nano": 9,
+        "cache_write_nano": 0,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "ergo-1-0",
+    "provider": "amazon",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.amazon.ergo-1.0",
+    "display_name": "Amazon Ergo 1.0",
+    "description": "Textos largos: analizar documentos extensos y razonar sobre ellos.",
+    "context_window": 1000000,
+    "max_output_tokens": 131072,
+    "capabilities": {
+      "streaming": true,
+      "image_input": false,
+      "pdf_input": false,
+      "reasoning": true
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 1000,
+        "output_nano": 3000,
+        "cache_read_nano": 30,
+        "cache_write_nano": 1250,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "mistral-large-3",
+    "provider": "mistral",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "mistral.mistral-large-3-675b-instruct",
+    "display_name": "Mistral Large 3",
+    "description": "Redacción y análisis: informes, comunicados y comparaciones.",
+    "context_window": 256000,
+    "max_output_tokens": 32000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 500,
+        "output_nano": 1500,
+        "cache_read_nano": 500,
+        "cache_write_nano": 500,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "deepseek-v3-2",
+    "provider": "deepseek",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "deepseek.v3.2",
+    "display_name": "DeepSeek V3.2",
+    "description": "Razonamiento y programación: problemas por pasos, fórmulas y código.",
+    "context_window": 164000,
+    "max_output_tokens": 8000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": false,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 620,
+        "output_nano": 1850,
+        "cache_read_nano": 620,
+        "cache_write_nano": 620,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "gpt-oss-120b",
+    "provider": "openai",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "openai.gpt-oss-120b-1:0",
+    "display_name": "GPT-OSS 120B",
+    "description": "Uso general económico: redactar, resumir y responder preguntas.",
+    "context_window": 128000,
+    "max_output_tokens": 16000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": false,
+      "pdf_input": false,
+      "reasoning_style": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "medium"
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 150,
+        "output_nano": 600,
+        "cache_read_nano": 150,
+        "cache_write_nano": 150,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "provider": "anthropic",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.anthropic.claude-haiku-5-5",
+    "display_name": "Claude Haiku 5.5",
+    "description": "Respuestas rápidas: consultas frecuentes, resúmenes e imágenes.",
+    "context_window": 1000000,
+    "max_output_tokens": 128000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false,
+      "reasoning_style": "claude",
+      "reasoning_levels": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "low"
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 100,
+        "output_nano": 500,
+        "cache_read_nano": 10,
+        "cache_write_nano": 125,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      },
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 100001,
+        "input_nano": 500,
+        "output_nano": 2500,
+        "cache_read_nano": 50,
+        "cache_write_nano": 625,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "claude-sonnet-5-6",
+    "provider": "anthropic",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.anthropic.claude-sonnet-5-6",
+    "display_name": "Claude Sonnet 5.6",
+    "description": "Trabajo complejo: análisis de documentos y programación.",
+    "context_window": 1000000,
+    "max_output_tokens": 128000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false,
+      "reasoning_style": "claude",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "low"
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 2000,
+        "output_nano": 10000,
+        "cache_read_nano": 100,
+        "cache_write_nano": 2500,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "gpt-6-luna",
+    "provider": "openai",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.openai.gpt-6-luna",
+    "display_name": "GPT-6 Luna",
+    "description": "Respuestas rápidas y económicas: tareas cotidianas e imágenes.",
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 100,
+        "output_nano": 500,
+        "cache_read_nano": 10,
+        "cache_write_nano": 125,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      },
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 272001,
+        "input_nano": 200,
+        "output_nano": 750,
+        "cache_read_nano": 20,
+        "cache_write_nano": 250,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "gpt-6-2-sol",
+    "provider": "openai",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.openai.gpt-6.2-sol",
+    "display_name": "GPT-6.2 Sol",
+    "description": "Trabajo profesional: análisis general, informes y programación.",
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T00:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 2000,
+        "output_nano": 10000,
+        "cache_read_nano": 100,
+        "cache_write_nano": 2500,
+        "source": "Ficha de modelo de AWS, perfil global"
+      },
+      {
+        "effective_from": "2026-12-25T00:00:00Z",
+        "min_input_tokens": 272001,
+        "input_nano": 4000,
+        "output_nano": 15000,
+        "cache_read_nano": 200,
+        "cache_write_nano": 5000,
+        "source": "Ficha de modelo de AWS, perfil global"
+      }
+    ]
+  },
+  {
+    "id": "gpt-6-3-astra",
+    "provider": "openai",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.openai.gpt-6.3-astra",
+    "display_name": "GPT-6.3 Astra",
+    "description": "Problemas muy difíciles que justifican un costo muy alto.",
+    "context_window": 1050000,
+    "max_output_tokens": 130000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 8000,
+        "output_nano": 40000,
+        "cache_read_nano": 400,
+        "cache_write_nano": 10000,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      },
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 272001,
+        "input_nano": 16000,
+        "output_nano": 60000,
+        "cache_read_nano": 800,
+        "cache_write_nano": 20000,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "grok-4-7",
+    "provider": "xai",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.xai.grok-4.7",
+    "display_name": "Grok 4.7",
+    "description": "Análisis general de textos e imágenes.",
+    "context_window": 524288,
+    "max_output_tokens": 524288,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 2000,
+        "output_nano": 6000,
+        "cache_read_nano": 500,
+        "cache_write_nano": 2000,
+        "source": "Lista oficial de precios de AWS, us-east-2"
+      }
+    ]
+  },
+  {
+    "id": "claude-haiku-4-5",
+    "provider": "anthropic",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "display_name": "Claude Haiku 4.5",
+    "description": "Redacción cuidada y programación ligera, con respuestas rápidas.",
+    "context_window": 200000,
+    "max_output_tokens": 64000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false,
+      "reasoning_style": "claude-budget",
+      "reasoning_levels": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "off"
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 1000,
+        "output_nano": 5000,
+        "cache_read_nano": 100,
+        "cache_write_nano": 1250,
+        "source": "Lista oficial de precios de AWS, us-east-2, perfil global"
+      }
+    ]
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "provider": "anthropic",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.anthropic.claude-sonnet-4-6",
+    "display_name": "Claude Sonnet 4.6",
+    "description": "Páginas web, programación y análisis exigente de documentos.",
+    "context_window": 1000000,
+    "max_output_tokens": 64000,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false,
+      "reasoning_style": "claude",
+      "reasoning_levels": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "off"
+    },
+    "notes": "",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 3000,
+        "output_nano": 15000,
+        "cache_read_nano": 300,
+        "cache_write_nano": 3750,
+        "source": "Lista oficial de precios de AWS, us-east-2, perfil global"
+      }
+    ]
+  },
+  {
+    "id": "kimi-k3-1",
+    "provider": "moonshot",
+    "adapter": "bedrock-converse",
+    "provider_model_id": "global.moonshotai.kimi-k3.1",
+    "display_name": "Kimi K3.1",
+    "description": "Programación, páginas web y análisis exigente de textos e imágenes.",
+    "context_window": 1000000,
+    "max_output_tokens": 524288,
+    "capabilities": {
+      "streaming": true,
+      "image_input": true,
+      "pdf_input": false,
+      "reasoning_style": "effort",
+      "reasoning_levels": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning_default": "low"
+    },
+    "notes": "AWS solo garantiza 45 días de aviso antes de retirarlo.",
+    "prices": [
+      {
+        "effective_from": "2026-12-25T12:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 4000,
+        "output_nano": 20000,
+        "cache_read_nano": 200,
+        "cache_write_nano": 5000,
+        "source": "Página de precios de Bedrock, Kimi K3.1 Pro - Highspeed, perfil global"
+      }
+    ]
+  },
+  {
+    "id": "gemini-image",
+    "provider": "google",
+    "adapter": "google-image",
+    "provider_model_id": "gemini-3.1-flash-lite-image",
+    "display_name": "Gemini 3.1 Flash Lite Image",
+    "description": "Crea imágenes a partir de una descripción y modifica las que adjuntes.",
+    "context_window": 65536,
+    "max_output_tokens": 4096,
+    "capabilities": {
+      "image_output": true,
+      "image_input": true,
+      "pdf_input": false
+    },
+    "notes": "Los términos de Google prohíben su uso en aplicaciones dirigidas a menores de 18 años o a las que puedan acceder. Las imágenes llevan una marca invisible (SynthID).",
+    "prices": [
+      {
+        "effective_from": "2026-12-26T00:00:00Z",
+        "min_input_tokens": 0,
+        "input_nano": 250,
+        "output_nano": 30000,
+        "cache_read_nano": 250,
+        "cache_write_nano": 250,
+        "source": "Página del modelo en Google AI, plan de pago: USD 0,0336 por imagen de 1K"
+      }
+    ]
+  }
+]

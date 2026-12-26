@@ -1,0 +1,303 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { api, ApiError, int, levelName, queries, upload, usd, type FileInfo, type Level, type ModelInfo } from "../api";
+import ModelPicker from "../components/ModelPicker.vue";
+import Preview from "../components/Preview.vue";
+import { extract, save, toHtml, type Creation } from "../creations";
+import { useSession } from "../session";
+
+interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; files?: FileInfo[] }
+interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null }
+interface Model extends ModelInfo { is_default: boolean }
+
+const admin = useSession().me?.role === "admin";
+const route = useRoute(), router = useRouter();
+const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([]);
+const search = ref(""), archived = ref(false), menu = ref(false);
+const modelId = ref(""), draft = ref(""), error = ref(""), sending = ref(false), copied = ref("");
+const editing = ref(""), editText = ref(""), renaming = ref(""), renameText = ref(""), deleting = ref("");
+interface Pending { key: number; name: string; info?: FileInfo; error?: string }
+const pending = ref<Pending[]>([]), dragging = ref(false), picker = ref<HTMLInputElement>();
+const scroller = ref<HTMLElement>(), box = ref<HTMLTextAreaElement>();
+let source: EventSource | undefined;
+let loadToken = 0;
+let retry: { key: string; signature: string } | undefined;
+
+const current = computed(() => route.params.id as string | undefined);
+const live = computed(() => messages.value.find((m) => m.status === "streaming"));
+const modelName = (id?: string) => models.value.find((m) => m.id === id)?.display_name ?? id;
+const preview = ref<{ files: Creation[]; index: number }>();
+async function fileAction(e: MouseEvent, m: Msg) {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-file]");
+  if (!b) return;
+  const files = extract(m.content), index = Number(b.dataset.file), file = files[index];
+  if (!file) return;
+  if (b.dataset.act === "view") preview.value = { files, index };
+  else if (b.dataset.act === "download") save(file.name, file.text);
+  else try { await navigator.clipboard.writeText(file.text); b.textContent = "Copiado"; setTimeout(() => (b.textContent = "Copiar"), 1500); } catch { error.value = "El navegador no permitió copiar."; }
+}
+/** El detalle técnico solo le llega al administrador. */
+const spent = (m: Msg) => `${admin ? usd(m.cost_nano ?? 0) : `${queries(m.queries ?? 0)} ${m.queries && m.queries >= 0.95 && m.queries < 1.05 ? "consulta" : "consultas"}`}${m.estimated ? " estimado" : ""}${m.simulated ? " (simulado)" : ""}`;
+
+const loaded = ref(false);
+/** Enviar espera a que carguen los modelos, para no perder un Enter temprano. */
+const ready = api<Model[]>("GET", "/models").then((m) => { models.value = m; loaded.value = true; pick(); });
+const chatModels = computed(() => models.value.filter((m) => !m.capabilities.image_output));
+const imageModel = computed(() => models.value.find((m) => m.capabilities.image_output));
+const drawing = ref(false), aspect = ref("");
+const ASPECTS = { "": "Formato automático", "1:1": "Cuadrada", "16:9": "Horizontal", "9:16": "Vertical", "4:3": "Horizontal 4:3", "3:4": "Vertical 3:4" };
+const model = computed(() => (drawing.value ? imageModel.value : chatModels.value.find((m) => m.id === modelId.value)));
+const isImage = (id?: string) => !!id && id === imageModel.value?.id;
+/** Adjunta una copia de la imagen creada para pedir cambios sobre ella. */
+async function modify(f: FileInfo) {
+  try {
+    const res = await fetch(`/api/files/${f.id}`);
+    if (!res.ok) throw new Error("No se pudo abrir la imagen.");
+    drawing.value = true;
+    await addFiles([new File([await res.blob()], f.name)]);
+    box.value?.focus();
+  } catch (e) { fail(e); }
+}
+/** Nivel de razonamiento preferido para cada modelo, en este navegador. */
+const LEVELS_KEY = "aiw-razonamiento";
+const readLevels = (): Record<string, Level> => { try { return JSON.parse(localStorage.getItem(LEVELS_KEY) ?? "{}") ?? {}; } catch { return {}; } };
+const chosenLevels = ref(readLevels());
+const levels = computed(() => model.value?.capabilities.reasoning_levels ?? []);
+const reasoning = computed({
+  get: () => { const own = chosenLevels.value[modelId.value]; return own && levels.value.includes(own) ? own : model.value?.capabilities.reasoning_default; },
+  set: (v) => { if (!v) return; chosenLevels.value = { ...chosenLevels.value, [modelId.value]: v }; try { localStorage.setItem(LEVELS_KEY, JSON.stringify(chosenLevels.value)); } catch { /* sin almacenamiento: vale solo en esta visita */ } },
+});
+const DOCS = ".pdf,.docx,.xlsx,.pptx,.csv,.tsv,.txt,.md,.json,.xml,.html,.yaml,.yml,.log,.sql,.js,.ts,.py,.css";
+const accept = computed(() => (model.value?.capabilities.image_input ? `${DOCS},.png,.jpg,.jpeg,.gif,.webp` : DOCS));
+/** Formatos que el modelo elegido no puede leer; el servidor aplica la misma regla. */
+const problem = (f: Pending) => f.error
+  ?? (f.info?.kind === "image" && !model.value?.capabilities.image_input ? `${model.value?.display_name} no admite imágenes.` : undefined)
+  ?? (f.info?.kind === "pdf" && !model.value?.capabilities.pdf_input ? `${model.value?.display_name} no puede leer PDF escaneados.` : undefined);
+const blocked = computed(() => pending.value.some((f) => !f.info || problem(f)));
+let fileKey = 0;
+async function addFiles(files: Iterable<File>) {
+  const chosen = [...files];
+  if (pending.value.length + chosen.length > 10) { error.value = "Puedes adjuntar hasta 10 archivos por mensaje."; return; }
+  error.value = "";
+  // De uno en uno: el servidor limita cuántos procesa a la vez.
+  const queue = chosen.map((file) => { pending.value.push({ key: ++fileKey, name: file.name }); return { file, key: fileKey }; });
+  for (const { file, key } of queue) {
+    const item = () => pending.value.find((p) => p.key === key);
+    if (!item()) continue;
+    try {
+      const info = await upload(file);
+      const p = item();
+      if (p) p.info = info; else void api("DELETE", `/files/${info.id}`).catch(() => {});
+    } catch (e) { const p = item(); if (p) p.error = (e as Error).message; }
+  }
+}
+function dropFile(f: Pending) {
+  pending.value = pending.value.filter((p) => p.key !== f.key);
+  if (f.info) void api("DELETE", `/files/${f.info.id}`).catch(() => {});
+}
+function chosen(e: Event) { const el = e.target as HTMLInputElement; if (el.files) void addFiles(el.files); el.value = ""; }
+function paste(e: ClipboardEvent) { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void addFiles(files); } }
+function dropped(e: DragEvent) { dragging.value = false; if (e.dataTransfer?.files.length) void addFiles(e.dataTransfer.files); }
+const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toLocaleString("es-CO", { maximumFractionDigits: 1 })} MB`);
+
+const fail = (e: unknown) => { error.value = (e as Error).message; };
+async function loadList() {
+  const q = search.value;
+  const rows = await api<Conv[]>("GET", `/conversations?archived=${archived.value ? 1 : 0}&q=${encodeURIComponent(q)}`);
+  if (q === search.value) list.value = rows;
+}
+let timer: ReturnType<typeof setTimeout>;
+watch([search, archived], () => { clearTimeout(timer); timer = setTimeout(() => loadList().catch(fail), 200); });
+
+function atBottom() { const s = scroller.value; return !s || s.scrollHeight - s.scrollTop - s.clientHeight < 80; }
+async function toBottom() { await nextTick(); scroller.value?.scrollTo({ top: scroller.value.scrollHeight }); }
+function pick(id?: string | null) {
+  const all = chatModels.value;
+  modelId.value = (all.find((m) => m.id === id) ?? all.find((m) => m.is_default) ?? all[0])?.id ?? "";
+  if (!all.length && imageModel.value) drawing.value = true;
+}
+
+async function open(id?: string) {
+  source?.close();
+  const t = ++loadToken;
+  error.value = ""; editing.value = ""; menu.value = false;
+  if (!id) { messages.value = []; pick(); return; }
+  try {
+    const c = await api("GET", `/conversations/${id}`);
+    if (t !== loadToken) return;
+    messages.value = c.messages;
+    pick(c.model_id);
+    await toBottom();
+    if (live.value) listen(live.value.id);
+  } catch (e) {
+    if (t !== loadToken) return;
+    messages.value = [];
+    if (e instanceof ApiError && e.status === 404) await router.replace("/c");
+    else fail(e);
+  }
+}
+function listen(id: string) {
+  source?.close();
+  const es = (source = new EventSource(`/api/messages/${id}/stream`));
+  const target = () => messages.value.find((m) => m.id === id);
+  const apply = (fn: (m: Msg) => void) => { const m = target(); if (!m) return; const stick = atBottom(); fn(m); if (stick) void toBottom(); };
+  // Al reconectar, el servidor reenvía todo lo generado: snapshot reemplaza, delta agrega.
+  es.addEventListener("snapshot", (e) => apply((m) => { m.content = JSON.parse(e.data).text; }));
+  es.addEventListener("delta", (e) => apply((m) => { m.content += JSON.parse(e.data).text; }));
+  es.addEventListener("done", (e) => { es.close(); apply((m) => Object.assign(m, JSON.parse(e.data))); void loadList().catch(fail); });
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) error.value = "Se perdió la conexión. Recarga para ver la respuesta."; };
+}
+/** Al regenerar o editar se conserva el tipo de respuesta: una imagen se vuelve a crear como imagen. */
+async function send(content: string | undefined, replaceMessageId?: string, fileIds: string[] = [], image = drawing.value) {
+  const target = image ? imageModel.value?.id : modelId.value;
+  if (sending.value || live.value || !target) return false;
+  const options = image ? { modelId: target, aspect: aspect.value || undefined } : { modelId: target, reasoning: reasoning.value };
+  sending.value = true; error.value = "";
+  try {
+    let id = current.value;
+    if (!id) {
+      id = (await api("POST", "/conversations")).id as string;
+      await router.replace(`/c/${id}`);
+    }
+    // Reintentar el mismo envío tras un fallo de red reutiliza la clave y no cobra dos veces.
+    const signature = JSON.stringify([id, content, replaceMessageId, options, fileIds]);
+    if (retry?.signature !== signature) retry = { key: crypto.randomUUID(), signature };
+    try { await api("POST", `/conversations/${id}/messages`, { content, replaceMessageId, fileIds, ...options, idempotencyKey: retry.key }); }
+    catch (e) { if (e instanceof ApiError && e.status) retry = undefined; throw e; }
+    retry = undefined;
+    await open(id);
+    await loadList();
+    return true;
+  } catch (e) { fail(e); return false; }
+  finally { sending.value = false; }
+}
+async function submit() {
+  const text = draft.value.trim();
+  if (!text || blocked.value) return;
+  try { await ready; } catch (e) { fail(e); return; }
+  if (await send(text, undefined, pending.value.map((f) => f.info!.id))) { draft.value = ""; pending.value = []; await nextTick(); grow(); }
+}
+async function saveEdit(m: Msg) { const text = editText.value.trim(); if (text && (await send(text, m.id, [], isImage(messages.value[messages.value.indexOf(m) + 1]?.model_id)))) editing.value = ""; }
+const stop = () => live.value && api("POST", `/messages/${live.value.id}/stop`).catch(fail);
+async function copy(m: Msg) { try { await navigator.clipboard.writeText(m.content); copied.value = m.id; setTimeout(() => (copied.value = ""), 1500); } catch { error.value = "El navegador no permitió copiar."; } }
+async function rename(c: Conv) {
+  const title = renameText.value.trim(); renaming.value = "";
+  if (title && title !== c.title) try { await api("PATCH", `/conversations/${c.id}`, { title }); await loadList(); } catch (e) { fail(e); }
+}
+async function archive(c: Conv) { try { await api("PATCH", `/conversations/${c.id}`, { archived: !c.archived_at }); await loadList(); } catch (e) { fail(e); } }
+async function remove(c: Conv) {
+  if (deleting.value !== c.id) { deleting.value = c.id; return; }
+  deleting.value = "";
+  try { await api("DELETE", `/conversations/${c.id}`); if (current.value === c.id) await router.push("/c"); await loadList(); } catch (e) { fail(e); }
+}
+function grow() { const b = box.value; if (b) { b.style.height = "auto"; b.style.height = `${Math.min(b.scrollHeight, 220)}px`; } }
+const enter = (e: KeyboardEvent) => { if (!e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(); } };
+const vFocus = { mounted: (el: HTMLElement) => el.focus() };
+
+watch(current, (id) => { preview.value = undefined; if (!sending.value) drawing.value = false; if (!sending.value) void open(id); });
+onMounted(async () => {
+  try { await ready; pick(modelId.value); await Promise.all([loadList(), current.value ? open(current.value) : undefined]); } catch (e) { fail(e); }
+});
+onBeforeUnmount(() => { source?.close(); clearTimeout(timer); loadToken++; });
+</script>
+<template>
+  <div class="relative flex h-full">
+    <aside class="w-72 shrink-0 flex-col border-r border-line bg-side max-md:absolute max-md:inset-y-0 max-md:z-10" :class="menu ? 'flex' : 'hidden md:flex'" aria-label="Conversaciones">
+      <div class="space-y-2 p-3">
+        <RouterLink to="/c" class="btn btn-main w-full" @click="menu = false">Nueva conversación</RouterLink>
+        <input v-model="search" class="field" type="search" placeholder="Buscar" aria-label="Buscar conversaciones" />
+      </div>
+      <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <li v-for="c in list" :key="c.id" class="group rounded-md" :class="c.id === current ? 'bg-soft' : 'hover:bg-soft'">
+          <input v-if="renaming === c.id" v-model="renameText" v-focus class="field" aria-label="Nuevo título" maxlength="120" @keydown.enter="rename(c)" @keydown.esc="renaming = ''" @blur="renaming && rename(c)" />
+          <RouterLink v-else :to="`/c/${c.id}`" class="block truncate px-2.5 py-2 text-sm" :title="c.title" @click="menu = false">{{ c.title }}</RouterLink>
+          <div v-if="c.id === current && renaming !== c.id" class="flex flex-wrap px-1 pb-1">
+            <button class="link" @click="renaming = c.id; renameText = c.title">Renombrar</button>
+            <button class="link" @click="archive(c)">{{ c.archived_at ? "Restaurar" : "Archivar" }}</button>
+            <button class="link" :class="{ 'font-medium !text-danger': deleting === c.id }" @click="remove(c)" @blur="deleting = ''">{{ deleting === c.id ? "¿Eliminar?" : "Eliminar" }}</button>
+          </div>
+        </li>
+        <li v-if="!list.length" class="px-2.5 py-2 text-sm text-muted">{{ search ? "Sin resultados." : archived ? "No hay archivadas." : "Aún no hay conversaciones." }}</li>
+      </ul>
+      <label class="flex items-center gap-2 border-t border-line p-3 text-sm text-muted"><input v-model="archived" type="checkbox" /> Ver archivadas</label>
+    </aside>
+
+    <section class="flex min-w-0 flex-1 flex-col">
+      <button class="link m-2 self-start md:hidden" @click="menu = !menu">{{ menu ? "Cerrar" : "Conversaciones" }}</button>
+      <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
+        <div class="mx-auto max-w-3xl space-y-6 px-4 py-6">
+          <div v-if="!messages.length" class="pt-[18vh] text-center">
+            <h1 class="text-2xl font-semibold">¿En qué trabajamos?</h1>
+            <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ admin ? "su costo" : "cuántas consultas usó" }}.</p>
+          </div>
+          <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role === 'user' ? 'Tú' : 'Asistente'">
+            <div v-if="m.role === 'user'" class="ml-auto w-fit max-w-[85%]" :class="{ '!w-full': editing === m.id }">
+              <form v-if="editing === m.id" class="space-y-2" @submit.prevent="saveEdit(m)">
+                <textarea v-model="editText" v-focus class="field" rows="4" aria-label="Editar mensaje" />
+                <div class="flex justify-end gap-2"><button type="button" class="btn" @click="editing = ''">Cancelar</button><button class="btn btn-main" :disabled="sending">Enviar cambio</button></div>
+              </form>
+              <template v-else>
+                <ul v-if="m.files?.length" class="mb-1.5 flex flex-wrap justify-end gap-1.5" aria-label="Archivos adjuntos">
+                  <li v-for="f in m.files" :key="f.id">
+                    <a :href="`/api/files/${f.id}`" target="_blank" rel="noopener" class="card block overflow-hidden text-sm hover:border-accent" :title="f.name">
+                      <img v-if="f.kind === 'image'" :src="`/api/files/${f.id}`" :alt="f.name" class="max-h-40 max-w-60 object-contain" />
+                      <span v-else class="block max-w-60 truncate px-3 py-1.5">{{ f.name }} <span class="text-muted">{{ size(f.size_bytes) }}</span></span>
+                    </a>
+                  </li>
+                </ul>
+                <div class="rounded-lg bg-soft px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ m.content }}</div>
+                <div class="mt-1 text-right"><button class="link" :disabled="!!live" @click="editing = m.id; editText = m.content">Editar</button></div>
+              </template>
+            </div>
+            <div v-else>
+              <figure v-for="f in m.files" :key="f.id" class="mb-2 w-fit max-w-full">
+                <a :href="`/api/files/${f.id}`" target="_blank" rel="noopener"><img :src="`/api/files/${f.id}`" :alt="f.name" @load="i === messages.length - 1 && toBottom()" class="max-h-[70vh] max-w-full rounded-lg border border-line" /></a>
+                <figcaption class="mt-1 flex flex-wrap gap-1"><a class="link" :href="`/api/files/${f.id}`" :download="f.name">Descargar</a><button v-if="imageModel" type="button" class="link" :disabled="!!live" @click="modify(f)">Modificar</button></figcaption>
+              </figure>
+              <div v-if="m.content" class="prose" @click="fileAction($event, m)" v-html="toHtml(m.content, m.status !== 'streaming')" />
+              <p v-else-if="m.status === 'streaming'" class="text-muted">{{ isImage(m.model_id) ? "Creando la imagen…" : "Pensando…" }}</p>
+              <p v-if="m.status === 'error'" class="error mt-2" role="alert">{{ m.error }}</p>
+              <p v-if="m.status === 'stopped'" class="mt-2 text-sm text-muted">Respuesta detenida.</p>
+              <div v-if="m.status !== 'streaming'" class="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
+                <button v-if="m.content" class="link" @click="copy(m)">{{ copied === m.id ? "Copiado" : "Copiar" }}</button>
+                <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
+                <span class="ml-1">{{ modelName(m.model_id) }}</span>
+                <span v-if="m.usage_status" :title="admin ? `${int(m.input_tokens ?? 0)} tokens de entrada, ${int(m.output_tokens ?? 0)} de salida` : undefined">· {{ spent(m) }}</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <form class="mx-auto w-full max-w-3xl px-4 pb-4" @submit.prevent="submit">
+        <p v-if="error" class="error mb-2" role="alert">{{ error }}</p>
+        <ul v-if="pending.length" class="mb-2 flex flex-wrap gap-2" aria-label="Archivos por enviar">
+          <li v-for="f in pending" :key="f.key" class="card flex max-w-full items-start gap-2 px-3 py-1.5 text-sm" :class="{ '!border-danger': problem(f) }">
+            <span class="min-w-0"><span class="block max-w-64 truncate" :title="f.name">{{ f.name }}</span>
+              <span v-if="problem(f)" class="error block text-xs">{{ problem(f) }}</span>
+              <span v-else class="block text-xs text-muted">{{ f.info ? `${size(f.info.size_bytes)}, unos ${int(f.info.tokens)} tokens${f.info.kind === "pdf" ? ", escaneado" : ""}` : "Procesando…" }}</span></span>
+            <button type="button" class="link" :aria-label="`Quitar ${f.name}`" @click="dropFile(f)">Quitar</button>
+          </li>
+        </ul>
+        <div class="card p-2 focus-within:border-accent" :class="{ '!border-accent !bg-soft': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="dropped">
+          <textarea ref="box" v-model="draft" rows="1" class="block w-full resize-none bg-transparent px-2 py-1.5 outline-none" :placeholder="drawing ? 'Describe la imagen que quieres' : 'Escribe un mensaje'" aria-label="Mensaje" @input="grow" @keydown.enter="enter" @paste="paste" />
+          <div class="mt-1 flex flex-wrap items-center gap-2">
+            <input ref="picker" type="file" multiple class="hidden" :accept="accept" aria-label="Elegir archivos" @change="chosen" />
+            <button type="button" class="btn" :disabled="!model" @click="picker?.click()">Adjuntar</button>
+            <button v-if="imageModel" type="button" class="btn" :class="{ '!border-accent !bg-soft': drawing }" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; box?.focus()">Crear imagen</button>
+            <select v-if="drawing" v-model="aspect" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Formato de la imagen"><option v-for="(n, k) in ASPECTS" :key="k" :value="k">{{ n }}</option></select>
+            <ModelPicker v-else-if="chatModels.length" v-model="modelId" :models="chatModels" class="min-w-0" />
+            <select v-if="!drawing && levels.length" v-model="reasoning" class="cursor-pointer rounded-md bg-transparent px-1 py-1 text-sm text-muted hover:bg-soft hover:text-ink" aria-label="Razonamiento" title="Más razonamiento ayuda en problemas difíciles, pero tarda y consume más.">
+              <option v-for="l in levels" :key="l" :value="l">Razonamiento {{ levelName[l] }}</option>
+            </select>
+            <span v-else-if="model?.capabilities.reasoning" class="px-1 text-sm text-muted" title="Este modelo no permite ajustar el razonamiento. Elige otro para cambiarlo.">Razona siempre</span>
+            <span v-if="loaded && !models.length" class="text-sm text-muted">No tienes modelos asignados. Consulta al administrador.</span>
+            <button v-if="live" type="button" class="btn ml-auto" @click="stop">Detener</button>
+            <button v-else class="btn btn-main ml-auto" :disabled="!draft.trim() || sending || !model || blocked">Enviar</button>
+          </div>
+        </div>
+      </form>
+    </section>
+    <Preview v-if="preview" :files="preview.files" :index="preview.index" class="w-[45%] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:w-full" @close="preview = undefined" />
+  </div>
+</template>

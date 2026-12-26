@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+test-results/
+playwright-report/
+data/
+
+# Costos internos y propuestas a clientes: no se publican.
+comercial/

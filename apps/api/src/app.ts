@@ -1,0 +1,141 @@
+import cookie from "@fastify/cookie";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyRequest } from "fastify";
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import { ZodError } from "zod";
+import type { Config } from "./config.ts";
+import { createPool, withScope, type Db } from "./db.ts";
+import { hashToken } from "./auth.ts";
+import { HttpError } from "./errors.ts";
+import { createAdapters } from "./gateway/adapters.ts";
+import type { ProviderAdapter } from "./gateway/types.ts";
+import { RunManager } from "./runs.ts";
+import { authRoutes } from "./routes/auth.ts";
+import { chatRoutes } from "./routes/chat.ts";
+import { adminRoutes } from "./routes/admin.ts";
+import { fileRoutes } from "./routes/files.ts";
+import { FileStore } from "./files/files.ts";
+import { statsRoutes } from "./routes/stats.ts";
+import { usageRoutes } from "./routes/usage.ts";
+
+export interface Ctx {
+  tenantId: string; userId: string; tokenHash: string; role: "admin" | "manager" | "member";
+  name: string; email: string; org: string; departmentIds: string[]; /** Efectivos: lista propia o, si no hay, la de sus departamentos. null = todos. */
+  allowedModels: string[] | null;
+  /** Valor de una consulta de referencia. Solo el administrador puede conocerlo. */
+  queryNano: number;
+}
+declare module "fastify" { interface FastifyRequest { ctx: Ctx }
+  interface FastifyInstance { services: Services }
+}
+export const SESSION_COOKIE = "aiw_session";
+
+export interface Services {
+  config: Config; pool: pg.Pool; runs: RunManager; files: FileStore; simulated: boolean;
+  adapterFor: (name: string) => ProviderAdapter;
+  /** Transacción con el contexto del usuario autenticado. */
+  tx: <T>(req: FastifyRequest, fn: (db: Db) => Promise<T>) => Promise<T>;
+}
+
+export async function buildApp(config: Config, opts: { adapterFor?: Services["adapterFor"]; logger?: boolean } = {}) {
+  // Los logs registran ruta, estado e identificador; nunca cuerpos ni contenido.
+  const app = Fastify({ logger: opts.logger ?? true, genReqId: () => randomUUID(), bodyLimit: 2 * 1024 * 1024 });
+  const pool = createPool(config.DATABASE_URL);
+  pool.on("error", (err) => app.log.error({ err }, "conexión inactiva perdida"));
+  const files = new FileStore(config.FILES_DIR);
+  const runs = new RunManager(pool, app.log, files);
+  const s: Services = {
+    config, pool, runs, files, simulated: config.INFERENCE_MODE !== "live",
+    adapterFor: opts.adapterFor ?? createAdapters(config),
+    tx: (req, fn) => withScope(pool, req.ctx, fn),
+  };
+
+  await app.register(cookie);
+  app.decorateRequest("ctx", null as never);
+  app.addHook("onRequest", async (req, reply) => {
+    reply.headers({ "x-request-id": req.id, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY" });
+    const origin = req.headers.origin;
+    if (!["GET", "HEAD"].includes(req.method) && origin && origin !== config.APP_ORIGIN)
+      throw new HttpError(403, "bad_origin", "Origen no permitido.");
+  });
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+    if (err instanceof ZodError)
+      return reply.code(400).send({ error: { code: "invalid", message: err.issues[0]?.message ?? "Datos no válidos." } });
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status === 413) return reply.code(413).send({ error: { code: "too_large", message: "El archivo supera el máximo de 20 MB." } });
+    if (status && status < 500) return reply.code(status).send({ error: { code: "bad_request", message: "Solicitud no válida." } });
+    req.log.error({ err }, "error no controlado");
+    return reply.code(500).send({ error: { code: "internal", message: "Ocurrió un error interno.", requestId: req.id } });
+  });
+
+  app.get("/api/health", async () => { await pool.query("select 1"); return { ok: true, mode: config.INFERENCE_MODE }; });
+  await app.register(async (r) => authRoutes(r, s), { prefix: "/api" });
+  await app.register(async (r) => {
+    r.addHook("onRequest", async (req) => { req.ctx = await loadSession(s, req); });
+    r.get("/me", async (req) => {
+      const { tokenHash: _, queryNano: __, ...me } = req.ctx;
+      return { ...me, simulated: s.simulated };
+    });
+    chatRoutes(r, s);
+    usageRoutes(r, s);
+    fileRoutes(r, s);
+    await r.register(async (a) => {
+      a.addHook("onRequest", async (req) => {
+        if (req.ctx.role !== "admin") throw new HttpError(403, "forbidden", "Requiere permisos de administrador.");
+      });
+      adminRoutes(a, s);
+      statsRoutes(a, s);
+    }, { prefix: "/admin" });
+  }, { prefix: "/api" });
+
+  if (config.WEB_DIST) {
+    await app.register(fastifyStatic, { root: config.WEB_DIST });
+    app.setNotFoundHandler((req, reply) =>
+      req.url.startsWith("/api") ? reply.code(404).send({ error: { code: "not_found", message: "No encontrado." } }) : reply.sendFile("index.html"));
+  }
+
+  const sweep = () => runs.sweep().catch((err) => app.log.error({ err }, "falló la conciliación de reservas"));
+  const timer = setInterval(sweep, 60_000).unref();
+  const clean = async () => {
+    for (const u of (await pool.query("select * from stale_uploads()")).rows)
+      await withScope(pool, { tenantId: u.tenant_id, userId: u.user_id }, (db) => db.query("delete from attachments where id=$1 and message_id is null", [u.id]));
+    await s.files.prune(new Set((await pool.query("select * from live_files()")).rows.map((f) => `${f.tenant_id}/${f.id}`)));
+  };
+  const cleaner = setInterval(() => void clean().catch((err) => app.log.error({ err }, "falló la limpieza de archivos")), 3600_000).unref();
+  app.addHook("onReady", async () => { await sweep(); });
+  // preClose: los streams SSE abiertos terminan antes de que Fastify espere a las conexiones.
+  app.addHook("preClose", async () => { clearInterval(timer); clearInterval(cleaner); await runs.shutdown(); });
+  app.addHook("onClose", async () => { await pool.end(); });
+  app.decorate("services", s);
+  return app;
+}
+
+/** Con varios departamentos se suman sus modelos; uno sin restricción permite todos. */
+export function effectiveModels(own: string[] | null, departments: (string[] | null)[] | null): string[] | null {
+  if (own) return own;
+  if (!departments?.length || departments.includes(null)) return null;
+  return [...new Set((departments as string[][]).flat())];
+}
+
+async function loadSession(s: Services, req: FastifyRequest): Promise<Ctx> {
+  const token = req.cookies[SESSION_COOKIE];
+  const deny = () => new HttpError(401, "unauthenticated", "Inicia sesión para continuar.");
+  if (!token) throw deny();
+  const tokenHash = hashToken(token);
+  const session = await withScope(s.pool, { secret: tokenHash }, async (db) =>
+    (await db.query("select user_id, tenant_id from sessions where token_hash=$1 and expires_at > now()", [tokenHash])).rows[0]);
+  if (!session) throw deny();
+  const scope = { tenantId: session.tenant_id, userId: session.user_id };
+  const row = await withScope(s.pool, scope, async (db) =>
+    (await db.query(
+      `select m.role, m.allowed_models as "ownModels", u.name, u.email, t.name as org, t.query_nano as "queryNano",
+         array(select department_id from department_members d where d.user_id=u.id order by d.created_at) as "departmentIds",
+         (select json_agg(p.allowed_models) from department_members d join departments p on p.id=d.department_id where d.user_id=u.id) as "departmentModels"
+       from memberships m join users u on u.id=m.user_id join tenants t on t.id=m.tenant_id
+       where m.user_id=$1 and m.tenant_id=$2 and m.disabled_at is null`, [scope.userId, scope.tenantId])).rows[0]);
+  if (!row) throw deny();
+  const { ownModels, departmentModels, ...rest } = row;
+  return { ...scope, tokenHash, ...rest, allowedModels: effectiveModels(ownModels, departmentModels) };
+}

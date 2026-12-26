@@ -1,0 +1,19 @@
+{
+  "name": "ai-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev": "pnpm --parallel -r dev",
+    "db:setup": "pnpm --filter api db:setup",
+    "db:migrate": "pnpm --filter api db:migrate",
+    "test": "pnpm --filter api test",
+    "test:e2e": "pnpm build && pnpm --filter web test:e2e",
+    "typecheck": "pnpm --parallel -r typecheck",
+    "build": "pnpm --filter web build",
+    "test:live": "pnpm --filter api test:live"
+  }
+}

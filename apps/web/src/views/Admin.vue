@@ -1,0 +1,155 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { api, date, modelCost, modelReads, usd } from "../api";
+import LimitsForm, { type Limits } from "../components/LimitsForm.vue";
+import { useSession } from "../session";
+const me = useSession().me!;
+const tabs = ["Usuarios", "Departamentos", "Modelos", "Presupuestos", "Auditoría"] as const;
+const tab = ref<(typeof tabs)[number]>("Usuarios");
+const error = ref(""), notice = ref("");
+const users = ref<any[]>([]), invitations = ref<any[]>([]), departments = ref<any[]>([]), models = ref<any[]>([]), budgets = ref<any[]>([]), logs = ref<any[]>([]);
+const maxRequest = ref(0), queryUsd = ref(0);
+const roles: Record<string, string> = { admin: "Administrador", manager: "Responsable", member: "Miembro" };
+const scopes: Record<string, string> = { tenant: "Organización", department: "Departamento", user: "Usuario" };
+const actions: Record<string, string> = {
+  "auth.login": "Inició sesión", "auth.invite_accepted": "Aceptó invitación", "invitation.create": "Invitó", "invitation.revoke": "Revocó invitación", "user.update": "Cambió usuario",
+  "department.create": "Creó departamento", "department.rename": "Renombró departamento", "department.update": "Cambió departamento", "model.test": "Comprobó modelo", "department.delete": "Eliminó departamento", "model.update": "Cambió modelo",
+  "budget.set": "Fijó presupuesto", "budget.delete": "Eliminó presupuesto", "settings.update": "Cambió ajustes", "conversation.delete": "Eliminó conversación",
+};
+
+async function load() {
+  const [u, d, m] = await Promise.all([api("GET", "/admin/users"), api("GET", "/admin/departments"), api("GET", "/admin/models")]);
+  users.value = u.users; invitations.value = u.invitations; departments.value = d; models.value = m;
+  if (tab.value === "Presupuestos") { budgets.value = (await api("GET", "/usage")).budgets; const st = await api("GET", "/admin/settings"); maxRequest.value = st.max_request_nano / 1e9; queryUsd.value = st.query_nano / 1e9; }
+  if (tab.value === "Auditoría") logs.value = await api("GET", "/admin/audit");
+}
+/** Ejecuta un cambio y siempre recarga, para que los controles reflejen el estado guardado. */
+async function run(fn: () => Promise<unknown>) {
+  error.value = "";
+  try { await fn(); } catch (e) { error.value = (e as Error).message; }
+  try { await load(); } catch (e) { error.value ||= (e as Error).message; }
+}
+
+const invite = ref({ email: "", role: "member", departmentId: "" }), inviteUrl = ref("");
+const sendInvite = () => run(async () => {
+  inviteUrl.value = (await api("POST", "/admin/invitations", { ...invite.value, departmentId: invite.value.departmentId || null })).url;
+  invite.value = { email: "", role: "member", departmentId: "" };
+});
+const patchUser = (id: string, body: object) => run(() => api("PATCH", `/admin/users/${id}`, body));
+const managing = ref("");
+const enabledModels = computed(() => models.value.filter((m) => m.enabled));
+const manage = (id: string) => { managing.value = managing.value === id ? "" : id; notice.value = ""; };
+const saveLimits = (path: string, name: string, l: Limits) => run(async () => { await api("PATCH", path, l); managing.value = ""; notice.value = `Límites de ${name} guardados.`; });
+const modelNames = (ids: string[]) => enabledModels.value.filter((m) => ids.includes(m.id)).map((m) => m.display_name).join(", ") || "Ninguno";
+/** Misma regla que aplica el servidor. null = todos los habilitados. */
+function effective(u: any): string[] | null {
+  if (u.allowed_models) return u.allowed_models;
+  const own = departments.value.filter((d) => u.department_ids.includes(d.id));
+  return !own.length || own.some((d) => !d.allowed_models) ? null : own.flatMap((d) => d.allowed_models);
+}
+const access = (u: any) => { const e = effective(u); return e ? modelNames(e) : "Todos los habilitados"; };
+const active = computed(() => users.value.filter((u) => !u.disabled_at));
+const reach = (id: string) => active.value.filter((u) => effective(u)?.includes(id) ?? true).length;
+const toggleDept = (u: any, id: string, on: boolean) => patchUser(u.id, { departmentIds: on ? [...u.department_ids, id] : u.department_ids.filter((x: string) => x !== id) });
+const newDept = ref(""), confirmDept = ref("");
+const addDept = () => run(async () => { await api("POST", "/admin/departments", { name: newDept.value }); newDept.value = ""; });
+const dropDept = (id: string) => { if (confirmDept.value !== id) confirmDept.value = id; else { confirmDept.value = ""; void run(() => api("DELETE", `/admin/departments/${id}`)); } };
+const testing = ref("");
+async function onModel(m: any, fn: () => Promise<unknown>) { testing.value = m.id; notice.value = ""; await run(fn); testing.value = ""; }
+const patchModel = (m: any, body: object) => onModel(m, () => api("PATCH", `/admin/models/${m.id}`, body));
+const testModel = (m: any) => onModel(m, async () => {
+  const res = await api("POST", `/admin/models/${m.id}/test`);
+  if (!res.ok) throw new Error(`${m.display_name}: ${res.error}`);
+  notice.value = `${m.display_name} respondió correctamente.`;
+});
+
+const budget = ref({ scope: "tenant", scopeId: "", period: "month", limit: 20 });
+const targets = computed(() => (budget.value.scope === "user" ? users.value : departments.value));
+watch(() => budget.value.scope, () => { budget.value.scopeId = ""; });
+const nano = (v: number) => Math.round(v * 1e9);
+const saveBudget = () => run(() => api("PUT", "/admin/budgets", { scope: budget.value.scope, scopeId: budget.value.scopeId || null, period: budget.value.period, limitNano: nano(budget.value.limit) }));
+const saveMax = () => run(async () => { await api("PATCH", "/admin/settings", { maxRequestNano: nano(maxRequest.value) }); notice.value = "Límite guardado."; });
+const saveQuery = () => run(async () => { await api("PATCH", "/admin/settings", { queryNano: nano(queryUsd.value) }); notice.value = "Valor de la consulta guardado."; });
+const targetName = (b: any) => (b.scope === "tenant" ? me.org : (b.scope === "user" ? users.value : departments.value).find((x) => x.id === b.scope_id)?.name ?? "");
+const val = (e: Event) => (e.target as HTMLInputElement).value;
+const checked = (e: Event) => (e.target as HTMLInputElement).checked;
+watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => {}); }, { immediate: true });
+</script>
+<template>
+  <div class="h-full overflow-y-auto"><div class="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
+    <h1 class="text-xl font-semibold">Administración</h1>
+    <div class="flex flex-wrap gap-1 border-b border-line" role="tablist">
+      <button v-for="t in tabs" :key="t" role="tab" :aria-selected="tab === t" class="-mb-px border-b-2 px-3 py-2 text-sm" :class="tab === t ? 'border-accent font-medium' : 'border-transparent text-muted hover:text-ink'" @click="tab = t">{{ t }}</button>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="text-sm text-muted" role="status">{{ notice }}</p>
+
+    <template v-if="tab === 'Usuarios'">
+      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="sendInvite">
+        <div class="min-w-56 flex-1"><label class="label" for="inv">Invitar por correo</label><input id="inv" v-model="invite.email" class="field" type="email" required /></div>
+        <div><label class="label" for="invr">Rol</label><select id="invr" v-model="invite.role" class="field"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option></select></div>
+        <div><label class="label" for="invd">Departamento</label><select id="invd" v-model="invite.departmentId" class="field"><option value="">Ninguno</option><option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }}</option></select></div>
+        <button class="btn btn-main !py-2">Crear invitación</button>
+        <p v-if="inviteUrl" class="w-full text-sm">Comparte este enlace, válido 7 días. No se volverá a mostrar:<br /><code class="select-all break-all" data-testid="invite-url">{{ inviteUrl }}</code></p>
+      </form>
+      <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Usuario</th><th>Rol</th><th>Departamentos</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
+        <template v-for="u in users" :key="u.id"><tr :class="{ 'opacity-60': u.disabled_at }">
+          <td><div>{{ u.name }}</div><div class="text-muted">{{ u.email }}</div></td>
+          <td><select class="field !w-auto" :value="u.role" :disabled="u.id === me.userId" :aria-label="`Rol de ${u.name}`" @change="patchUser(u.id, { role: val($event) })"><option v-for="(n, r) in roles" :key="r" :value="r">{{ n }}</option></select></td>
+          <td><label v-for="d in departments" :key="d.id" class="mr-3 inline-flex items-center gap-1"><input type="checkbox" :checked="u.department_ids.includes(d.id)" @change="toggleDept(u, d.id, checked($event))" />{{ d.name }}</label><span v-if="!departments.length" class="text-muted">Crea uno primero</span></td>
+          <td class="num whitespace-nowrap">{{ usd(u.month_spent_nano) }}<div class="text-muted">{{ u.month_limit_nano === null ? "sin límite" : `de ${usd(u.month_limit_nano)}` }}</div></td>
+          <td class="max-w-56">{{ access(u) }}<div class="text-muted">{{ u.allowed_models ? "lista propia" : u.department_ids.length ? "según departamento" : "" }}</div></td>
+          <td class="num whitespace-nowrap"><button class="link" :aria-expanded="managing === u.id" :aria-label="`Límites de ${u.name}`" @click="manage(u.id)">Límites</button><button v-if="u.id !== me.userId" class="link" @click="patchUser(u.id, { disabled: !u.disabled_at })">{{ u.disabled_at ? "Reactivar" : "Desactivar" }}</button></td>
+        </tr>
+        <tr v-if="managing === u.id"><td colspan="6" class="bg-bg">
+          <LimitsForm :month-limit-nano="u.month_limit_nano" :allowed-models="u.allowed_models" :models="enabledModels" inherit-label="Según su departamento"
+            hint="La lista propia tiene prioridad sobre la del departamento. Sin departamento, puede usar todos los habilitados." @save="saveLimits(`/admin/users/${u.id}`, u.name, $event)" @cancel="managing = ''" /></td></tr></template></tbody></table></div>
+      <div v-if="invitations.length" class="card overflow-x-auto"><table class="table"><thead><tr><th>Invitación pendiente</th><th>Rol</th><th>Vence</th><th></th></tr></thead><tbody>
+        <tr v-for="i in invitations" :key="i.id"><td>{{ i.email }}</td><td>{{ roles[i.role] }}</td><td>{{ date(i.expires_at) }}</td><td class="num"><button class="link" @click="run(() => api('DELETE', `/admin/invitations/${i.id}`))">Revocar</button></td></tr></tbody></table></div>
+    </template>
+
+    <template v-if="tab === 'Departamentos'">
+      <form class="card flex items-end gap-3 p-4" @submit.prevent="addDept"><div class="flex-1"><label class="label" for="nd">Nuevo departamento</label><input id="nd" v-model="newDept" class="field" required maxlength="80" /></div><button class="btn btn-main !py-2">Crear</button></form>
+      <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Nombre</th><th class="num">Miembros</th><th class="num">Este mes</th><th>Modelos</th><th></th></tr></thead><tbody>
+        <template v-for="d in departments" :key="d.id"><tr><td><input class="field" :value="d.name" maxlength="80" :aria-label="`Nombre de ${d.name}`" @change="run(() => api('PATCH', `/admin/departments/${d.id}`, { name: val($event) }))" /></td><td class="num">{{ d.members }}</td>
+          <td class="num whitespace-nowrap">{{ usd(d.month_spent_nano) }}<div class="text-muted">{{ d.month_limit_nano === null ? "sin límite" : `de ${usd(d.month_limit_nano)}` }}</div></td>
+          <td class="max-w-72">{{ d.allowed_models ? modelNames(d.allowed_models) : "Todos los habilitados" }}</td>
+          <td class="num whitespace-nowrap"><button class="link" :aria-expanded="managing === d.id" :aria-label="`Límites de ${d.name}`" @click="manage(d.id)">Límites</button><button class="link" :class="{ '!text-danger': confirmDept === d.id }" @click="dropDept(d.id)" @blur="confirmDept = ''">{{ confirmDept === d.id ? "¿Eliminar?" : "Eliminar" }}</button></td></tr>
+        <tr v-if="managing === d.id"><td colspan="5" class="bg-bg">
+          <LimitsForm :month-limit-nano="d.month_limit_nano" :allowed-models="d.allowed_models" :models="enabledModels" inherit-label="Todos los habilitados"
+            hint="Aplica a sus miembros, salvo a quienes tengan lista propia. Quien está en varios departamentos suma los modelos de todos." @save="saveLimits(`/admin/departments/${d.id}`, d.name, $event)" @cancel="managing = ''" /></td></tr></template>
+        <tr v-if="!departments.length"><td colspan="5" class="text-muted">Aún no hay departamentos.</td></tr></tbody></table></div>
+    </template>
+
+    <p v-if="tab === 'Modelos'" class="text-sm text-muted">Habilitar un modelo lo comprueba primero con un mensaje mínimo, que se cobra como consumo. El de imágenes crea una de prueba, de unos USD 0,03. Quién puede usarlo se define en Usuarios y Departamentos.</p>
+    <div v-if="tab === 'Modelos'" class="card overflow-x-auto"><table class="table"><thead><tr><th>Modelo</th><th>USD por millón (entrada / salida)</th><th>Acceso</th><th>Habilitado</th><th>Predeterminado</th></tr></thead><tbody>
+      <tr v-for="m in models" :key="m.id">
+        <td><div class="font-medium">{{ m.display_name }}</div><div class="text-muted">{{ m.description }}</div><div class="text-xs text-muted">{{ modelReads(m) }}. {{ modelCost(m.cost_level) }}.</div><div v-if="m.notes" class="mt-1 text-xs text-muted">{{ m.notes }}</div></td>
+        <td class="tabular-nums"><div v-if="m.capabilities.image_output">Unos {{ usd(m.prices![0]!.output_nano * 1120) }} por imagen</div><div v-for="p in m.capabilities.image_output ? [] : m.prices ?? []" :key="p.min_input_tokens" :title="p.source">{{ (p.input_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }} / {{ (p.output_nano / 1000).toLocaleString("es-CO", { minimumFractionDigits: 2 }) }}<span v-if="p.min_input_tokens" class="text-muted"> desde {{ p.min_input_tokens.toLocaleString("es-CO") }} tokens</span></div><span v-if="!m.prices" class="text-muted">Sin precio verificado</span></td>
+        <td class="max-w-52"><span v-if="testing === m.id" class="text-muted">Comprobando…</span>
+          <template v-else><span v-if="m.test_error" class="text-danger">{{ m.test_error }}</span><span v-else>{{ m.tested_at ? "Disponible" : "Sin comprobar" }}</span>
+            <button class="link block !px-0" :disabled="!m.prices || !!testing" :aria-label="`Comprobar ${m.display_name}`" @click="testModel(m)">Comprobar</button></template></td>
+        <td><input :key="`${m.id}${m.enabled}${testing}`" type="checkbox" :checked="m.enabled" :disabled="!m.prices || m.is_default || !!testing" :aria-label="`Habilitar ${m.display_name}`" @change="patchModel(m, { enabled: checked($event) })" /><div v-if="m.enabled" class="text-xs text-muted">{{ reach(m.id) }} de {{ active.length }} personas</div></td>
+        <td><input v-if="!m.capabilities.image_output" :key="`${m.id}${m.is_default}${testing}`" type="radio" name="default" :checked="m.is_default" :disabled="!m.prices || !!testing" :aria-label="`Predeterminar ${m.display_name}`" @change="patchModel(m, { isDefault: true })" /></td>
+      </tr></tbody></table></div>
+
+    <template v-if="tab === 'Presupuestos'">
+      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveBudget">
+        <div><label class="label" for="bs">Aplica a</label><select id="bs" v-model="budget.scope" class="field"><option v-for="(n, k) in scopes" :key="k" :value="k">{{ n }}</option></select></div>
+        <div v-if="budget.scope !== 'tenant'"><label class="label" for="bt">{{ scopes[budget.scope] }}</label><select id="bt" v-model="budget.scopeId" class="field" required><option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option></select></div>
+        <div><label class="label" for="bp">Periodo</label><select id="bp" v-model="budget.period" class="field"><option value="day">Diario</option><option value="month">Mensual</option></select></div>
+        <div><label class="label" for="bl">Límite en USD</label><input id="bl" v-model.number="budget.limit" class="field" type="number" min="0" max="1000000" step="0.01" required /></div>
+        <button class="btn btn-main !py-2">Guardar presupuesto</button>
+      </form>
+      <div class="card overflow-x-auto"><table class="table"><thead><tr><th>Aplica a</th><th>Periodo</th><th class="num">Usado</th><th class="num">Límite</th><th></th></tr></thead><tbody>
+        <tr v-for="b in budgets" :key="b.id"><td>{{ scopes[b.scope] }}: {{ targetName(b) }}</td><td>{{ b.period === "day" ? "Diario" : "Mensual" }}</td><td class="num">{{ usd(b.spent_nano) }}</td><td class="num">{{ usd(b.limit_nano) }}</td><td class="num"><button class="link" @click="run(() => api('DELETE', `/admin/budgets/${b.id}`))">Quitar</button></td></tr>
+        <tr v-if="!budgets.length"><td colspan="5" class="text-muted">Sin presupuestos: el consumo no tiene tope mensual ni diario.</td></tr></tbody></table></div>
+      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveMax"><div><label class="label" for="mx">Costo máximo por mensaje, en USD</label><input id="mx" v-model.number="maxRequest" class="field" type="number" min="0.0001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar límite</button></form>
+      <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="saveQuery"><div><label class="label" for="qv">Valor de una consulta, en USD</label><input id="qv" v-model.number="queryUsd" class="field" type="number" min="0.000001" max="1000" step="any" required /></div><button class="btn !py-2">Guardar valor</button>
+        <p class="w-full text-xs text-muted">Los responsables y miembros ven consultas en lugar de dólares. Cambiar el valor también recalcula lo que ven del consumo anterior.</p></form>
+    </template>
+
+    <div v-if="tab === 'Auditoría'" class="card overflow-x-auto"><table class="table"><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
+      <tr v-for="l in logs" :key="l.id"><td class="whitespace-nowrap">{{ date(l.created_at) }}</td><td>{{ l.user_name }}</td><td>{{ actions[l.action] ?? l.action }}</td><td><code class="break-all text-xs text-muted">{{ Object.keys(l.detail).length ? JSON.stringify(l.detail) : "" }}</code></td></tr></tbody></table></div>
+  </div></div>
+</template>

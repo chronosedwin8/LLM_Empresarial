@@ -1,0 +1,321 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { makeTenant, PASSWORD } from "../../api/test/helpers.ts";
+
+const shots = process.env.SHOTS;
+const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+async function login(page: Page, email: string) {
+  await page.goto("/entrar");
+  await page.getByLabel("Correo").fill(email);
+  await page.getByLabel("Contraseña").fill(PASSWORD);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("heading", { name: "¿En qué trabajamos?" })).toBeVisible();
+}
+const compose = async (page: Page, text: string) => { await page.getByLabel("Mensaje").fill(text); await page.keyboard.press("Enter"); };
+
+test.beforeEach(({ page }) => {
+  page.on("pageerror", (e) => { throw e; });
+  page.on("console", (m) => { if (m.type() === "error" && !/status of 4\d\d|Content Security Policy/.test(m.text())) throw new Error(m.text()); });
+});
+
+test("chat: streaming, recarga a mitad, detener, editar, regenerar y organizar", async ({ page }) => {
+  const t = await makeTenant();
+  await login(page, t.users[0]!.email);
+  await compose(page, "Hola <img src=x onerror=alert(1)> [[lento]]");
+  await expect(page.getByRole("button", { name: "Detener" })).toBeVisible();
+  await expect(page.locator(".prose")).toContainText("palabra");
+  await page.reload();
+  await expect(page.locator(".prose")).toContainText("palabra");
+  expect(await page.locator(".prose img").count()).toBe(0);
+  await page.getByRole("button", { name: "Detener" }).click();
+  await expect(page.getByText("Respuesta detenida.")).toBeVisible();
+  await page.getByRole("button", { name: "Editar" }).click();
+  await page.getByLabel("Editar mensaje").fill("Resume el informe");
+  await page.getByRole("button", { name: "Enviar cambio" }).click();
+  await expect(page.getByText(/USD 0,0\d+ \(simulado\)/)).toBeVisible();
+  await expect(page.locator("article")).toHaveCount(2);
+  await shot(page, "chat");
+  await page.getByRole("button", { name: "Regenerar" }).click();
+  await expect(page.getByRole("button", { name: "Detener" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerar" })).toBeVisible();
+  await page.getByRole("button", { name: "Renombrar" }).click();
+  await page.getByLabel("Nuevo título").fill("Informe anual");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: "Informe anual" })).toBeVisible();
+  await page.getByRole("button", { name: "Archivar" }).click();
+  await expect(page.getByText("Aún no hay conversaciones.")).toBeVisible();
+  await page.getByLabel("Ver archivadas").check();
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  await page.getByRole("button", { name: "¿Eliminar?" }).click();
+  await expect(page.getByText("No hay archivadas.")).toBeVisible();
+});
+
+test("administrador invita, la persona entra y agota su presupuesto", async ({ page, browser }) => {
+  const t = await makeTenant();
+  await login(page, t.users[0]!.email);
+  await page.getByRole("link", { name: "Administración" }).click();
+  await page.getByRole("tab", { name: "Departamentos" }).click();
+  await page.getByLabel("Nuevo departamento").fill("Finanzas");
+  await page.getByRole("button", { name: "Crear" }).click();
+  await expect(page.getByLabel("Nombre de Finanzas")).toBeVisible();
+  await page.getByRole("tab", { name: "Usuarios" }).click();
+  const email = `ana-${t.tenantId}@prueba.local`;
+  await page.getByLabel("Invitar por correo").fill(email);
+  await page.getByLabel("Departamento", { exact: true }).selectOption({ label: "Finanzas" });
+  await page.getByRole("button", { name: "Crear invitación" }).click();
+  const url = await page.getByTestId("invite-url").innerText();
+
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(url);
+  await other.getByLabel("Nombre").fill("Ana");
+  await other.getByLabel("Contraseña").fill(PASSWORD);
+  await other.getByRole("button", { name: "Crear cuenta" }).click();
+  await expect(other.getByRole("link", { name: "Administración" })).toHaveCount(0);
+  await compose(other, "Primera consulta");
+  await expect(other.getByText(/consultas \(simulado\)/)).toBeVisible();
+  await expect(other.getByRole("link", { name: "Estadísticas" })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Modelos" }).click();
+  await page.getByLabel("Habilitar GPT-6.2 Sol").click();
+  await expect(page.getByLabel("Habilitar GPT-6.2 Sol")).toBeChecked();
+  await shot(page, "modelos");
+  await page.getByRole("tab", { name: "Presupuestos" }).click();
+  await page.getByLabel("Aplica a").selectOption("user");
+  await page.getByLabel("Usuario", { exact: true }).selectOption({ label: "Ana" });
+  await page.getByLabel("Límite en USD").fill("0.01");
+  await page.getByRole("button", { name: "Guardar presupuesto" }).click();
+  await expect(page.getByRole("cell", { name: "Usuario: Ana" })).toBeVisible();
+
+  await other.reload();
+  await other.getByRole("button", { name: /^Modelo:/ }).click();
+  await shot(other, "selector");
+  await other.getByRole("radio", { name: "GPT-6.2 Sol" }).click();
+  await expect(other.getByRole("button", { name: "Modelo: GPT-6.2 Sol" })).toBeVisible();
+  await compose(other, "Segunda consulta");
+  await expect(other.getByRole("alert")).toContainText("Se alcanzó el presupuesto mensual de tu usuario.");
+  await expect(other.getByLabel("Mensaje")).toHaveValue("Segunda consulta");
+
+  await other.getByRole("link", { name: "Consumo" }).click();
+  await expect(other.getByText(/de 2 consultas/)).toBeVisible();
+  expect(await other.locator("body").innerText()).not.toMatch(/USD|token/i);
+  await shot(other, "consumo-usuario");
+  await other.goto("/estadisticas");
+  await expect(other).toHaveURL(/\/c$/);
+
+  await page.getByRole("link", { name: "Consumo" }).click();
+  await expect(page.getByRole("cell", { name: "Ana" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Finanzas" })).toBeVisible();
+  await expect(page.locator('nav .font-medium')).toHaveText(["Consumo"]);
+  await shot(page, "consumo");
+  await page.goto("/admin");
+  await page.getByRole("tab", { name: "Auditoría" }).click();
+  await expect(page.getByRole("cell", { name: "Aceptó invitación" })).toBeVisible();
+});
+
+test("móvil en tema oscuro: menú y ausencia de desborde", async ({ browser }) => {
+  const t = await makeTenant();
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 720 }, colorScheme: "dark" })).newPage();
+  await login(page, t.users[0]!.email);
+  await compose(page, "Hola desde el móvil");
+  await expect(page.getByText(/\(simulado\)/)).toBeVisible();
+  await shot(page, "movil");
+  await page.getByRole("button", { name: /^Modelo:/ }).click();
+  await expect(page.getByText("Propósito general: correos")).toBeInViewport();
+  await shot(page, "movil-modelos");
+  await page.getByRole("heading").first().or(page.locator("article").first()).click({ position: { x: 2, y: 2 }, force: true });
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await page.getByRole("button", { name: "Conversaciones" }).click();
+  await expect(page.getByRole("link", { name: "Hola desde el móvil" })).toBeVisible();
+  for (const path of ["/c", "/creaciones", "/consumo", "/estadisticas", "/admin"]) {
+    await page.goto(path);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path).toBe(true);
+  }
+});
+
+test("adjuntar archivos y limitar a una persona desde administración", async ({ page, browser }) => {
+  const t = await makeTenant(["admin", "member"]);
+  await login(page, t.users[0]!.email);
+  await page.getByLabel("Elegir archivos").setInputFiles([
+    { name: "gastos.csv", mimeType: "text/csv", buffer: Buffer.from("area;valor\nPreescolar;1500") },
+    { name: "logo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") },
+    { name: "viejo.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("x") },
+  ]);
+  await expect(page.getByText("Guárdalo como .xlsx")).toBeVisible();
+  await page.getByLabel("Mensaje").fill("Analiza los gastos");
+  await expect(page.getByRole("button", { name: "Enviar" })).toBeDisabled();
+  await page.getByRole("button", { name: "Quitar viejo.xls" }).click();
+  await shot(page, "adjuntos");
+  await page.getByRole("button", { name: "Enviar" }).click();
+  await expect(page.locator(".prose")).toContainText("1 imagen(es) o PDF");
+  await expect(page.getByRole("list", { name: "Archivos adjuntos" }).getByRole("link")).toHaveCount(2);
+  await expect.poll(() => page.getByAltText("logo.png").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+
+  await page.goto("/admin");
+  await page.getByRole("tab", { name: "Modelos" }).click();
+  await page.getByLabel("Habilitar GPT-6.2 Sol").click();
+  await expect(page.getByLabel("Habilitar GPT-6.2 Sol")).toBeChecked();
+  await page.getByRole("tab", { name: "Usuarios" }).click();
+  await page.getByRole("button", { name: "Límites de member" }).click();
+  await page.getByLabel("Limitar").check();
+  await page.getByLabel("Límite mensual en USD").fill("0.01");
+  await page.getByLabel("Solo estos").check();
+  await page.getByRole("checkbox", { name: "Amazon Nova 2 Lite" }).uncheck();
+  await shot(page, "limites");
+  await page.getByRole("button", { name: "Guardar límites" }).click();
+  await expect(page.getByText("Límites de member guardados.")).toBeVisible();
+  await expect(page.getByRole("row", { name: /member@|member / }).getByText("de USD 0,01")).toBeVisible();
+
+  const other = await (await browser.newContext()).newPage();
+  await login(other, t.users[1]!.email);
+  await other.getByRole("button", { name: "Modelo: GPT-6.2 Sol" }).click();
+  await expect(other.getByRole("radio")).toHaveCount(1);
+  await expect(other.getByText(/Consumo (bajo|medio|alto)/)).toBeVisible();
+  await other.keyboard.press("Escape");
+  await expect(other.getByRole("radio")).toHaveCount(0);
+  await compose(other, "Hola");
+  await expect(other.getByRole("alert")).toContainText("presupuesto mensual de tu usuario");
+});
+
+test("los modelos de un departamento llegan a sus miembros", async ({ page, browser }) => {
+  const t = await makeTenant(["admin", "member"]);
+  await login(page, t.users[0]!.email);
+  await page.goto("/admin");
+  await page.getByRole("tab", { name: "Modelos" }).click();
+  await page.getByRole("button", { name: "Comprobar Mistral Large 3" }).click();
+  await expect(page.getByText("Mistral Large 3 respondió correctamente.")).toBeVisible();
+  await page.getByLabel("Habilitar Mistral Large 3").click();
+  await expect(page.getByLabel("Habilitar Mistral Large 3")).toBeChecked();
+  await page.getByRole("tab", { name: "Departamentos" }).click();
+  await page.getByLabel("Nuevo departamento").fill("Admisiones");
+  await page.getByRole("button", { name: "Crear" }).click();
+  await page.getByRole("button", { name: "Límites de Admisiones" }).click();
+  await page.getByLabel("Solo estos").check();
+  await page.getByRole("checkbox", { name: "Amazon Nova 2 Lite" }).uncheck();
+  await shot(page, "departamentos");
+  await page.getByRole("button", { name: "Guardar límites" }).click();
+  await expect(page.getByRole("cell", { name: "Mistral Large 3" })).toBeVisible();
+  await page.getByRole("tab", { name: "Usuarios" }).click();
+  await page.getByRole("row", { name: /member / }).getByLabel("Admisiones").click();
+  await expect(page.getByText("según departamento")).toBeVisible();
+  await page.getByRole("tab", { name: "Modelos" }).click();
+  await expect(page.getByText("1 de 2 personas")).toBeVisible();
+  await shot(page, "modelos2");
+  const other = await (await browser.newContext()).newPage();
+  await login(other, t.users[1]!.email);
+  await other.getByRole("button", { name: "Modelo: Mistral Large 3" }).click();
+  await expect(other.getByRole("radio")).toHaveCount(1);
+  await expect(other.getByText(/Consumo (bajo|medio|alto)/)).toBeVisible();
+  await other.keyboard.press("Escape");
+  await expect(other.getByRole("radio")).toHaveCount(0);
+});
+
+test("creaciones: ver una página aislada, su código y descargar archivos", async ({ page }) => {
+  const t = await makeTenant(["member"]);
+  await login(page, t.users[0]!.email);
+  await compose(page, "Haz una página [[web]]");
+  await page.getByRole("button", { name: "Ver saludo.html" }).click();
+  const frame = page.frameLocator("iframe");
+  // El CSS de otro bloque se incorpora a la página.
+  await expect(frame.getByRole("heading", { name: "Hola, Colegio" })).toHaveCSS("color", "rgb(15, 92, 92)");
+  await frame.getByRole("button", { name: "Probar" }).click();
+  await expect(frame.getByRole("heading", { name: "Cambió" })).toBeVisible();
+  await shot(page, "creacion");
+  const inner = page.frames().find((f) => f !== page.mainFrame())!;
+  expect(await inner.evaluate(() => { try { return document.cookie + parent.document.title; } catch { return "aislada"; } })).toBe("aislada");
+  expect(await inner.evaluate(() => fetch("http://localhost:3100/api/me").then(() => "salió", () => "bloqueada")).catch(() => "bloqueada")).toBe("bloqueada");
+  await page.getByRole("button", { name: "Código" }).click();
+  await expect(page.getByRole("complementary", { name: "Vista de saludo.html" }).locator("pre")).toContainText("<!doctype html>");
+  await page.getByRole("button", { name: "Cerrar" }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Descargar calculo.py" }).click()]);
+  expect(file.suggestedFilename()).toBe("calculo.py");
+  expect(await readFile(await file.path(), "utf8")).toBe("total = 1 + 1\nprint(total)");
+  await page.getByRole("link", { name: "Creaciones" }).click();
+  await expect(page.getByRole("row")).toHaveCount(4);
+  await page.getByRole("button", { name: "Ver saludo.html" }).click();
+  await expect(page.frameLocator("iframe").getByRole("heading", { name: "Hola, Colegio" })).toBeVisible();
+  await shot(page, "creaciones");
+  await page.getByLabel("Buscar creaciones").fill("python");
+  await expect(page.getByRole("row")).toHaveCount(2);
+});
+
+test("estadísticas: filtros, gráfico, medida y archivo para Excel", async ({ page }) => {
+  const t = await makeTenant(["admin", "member"]);
+  await login(page, t.users[0]!.email);
+  await compose(page, "Hola");
+  await expect(page.getByText(/USD .*\(simulado\)/)).toBeVisible();
+  await page.getByRole("link", { name: "Estadísticas" }).click();
+  await expect(page.getByText("1 de 2")).toBeVisible();
+  await expect(page.getByText("Personas sin uso en el periodo: 1")).toBeVisible();
+  await page.getByRole("group", { name: /^Costo por día/ }).focus();
+  await expect(page.getByRole("status")).toContainText("USD");
+  await page.getByLabel("Mostrar por").selectOption("requests");
+  await expect(page.getByRole("heading", { name: "Respuestas por día" })).toBeVisible();
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Descargar por usuario para Excel" }).click()]);
+  const csv = await readFile(await file.path(), "utf8");
+  expect(csv.startsWith('\uFEFF"usuario";"Último uso"')).toBe(true);
+  expect(csv).toMatch(/"admin";.*;1;1;0,\d+;0,\d+/);
+  await page.getByLabel("Usuario", { exact: true }).selectOption({ label: "member" });
+  await expect(page.getByText("Sin consumo en este periodo.").first()).toBeVisible();
+});
+
+test("razonamiento: se elige por modelo y se recuerda", async ({ page }) => {
+  const t = await makeTenant();
+  await login(page, t.users[0]!.email);
+  const level = page.getByLabel("Razonamiento");
+  await expect(level).toHaveValue("off");
+  await expect(level.locator("option")).toHaveText(["Razonamiento apagado", "Razonamiento bajo", "Razonamiento medio"]);
+  await level.selectOption("medium");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/messages"));
+  await compose(page, "Hola");
+  expect((await sent).postDataJSON()).toMatchObject({ modelId: "nova-2-lite", reasoning: "medium" });
+  await expect(page.getByText(/\(simulado\)/)).toBeVisible();
+  await page.reload();
+  await expect(level).toHaveValue("medium");
+  await shot(page, "razonamiento");
+  await page.request.patch("/api/admin/models/ergo-1-0", { data: { enabled: true }, headers: { origin: "http://localhost:3100" } });
+  await page.reload();
+  await page.getByRole("button", { name: /^Modelo:/ }).click();
+  await page.getByRole("radio", { name: "Amazon Ergo 1.0" }).click();
+  await expect(page.getByText("Razona siempre", { exact: true })).toBeVisible();
+  await expect(level).toHaveCount(0);
+  await shot(page, "razonamiento-ergo");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await shot(page, "razonamiento-movil");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("imágenes: crear, modificar, seguir conversando y verla en creaciones", async ({ page }) => {
+  const t = await makeTenant();
+  await login(page, t.users[0]!.email);
+  await expect(page.getByRole("button", { name: "Crear imagen" })).toHaveCount(0);
+  await page.request.patch("/api/admin/models/gemini-image", { data: { enabled: true }, headers: { origin: "http://localhost:3100" } });
+  await page.reload();
+  await page.getByRole("button", { name: "Crear imagen" }).click();
+  await page.getByLabel("Formato de la imagen").selectOption("16:9");
+  await compose(page, "Afiche de la feria de ciencias");
+  const picture = page.getByRole("img", { name: "afiche-de-la-feria-de-ciencias.png" });
+  await expect(picture).toBeVisible();
+  expect(await picture.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([640, 360]);
+  await shot(page, "imagen");
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Descargar" }).click();
+  expect((await download).suggestedFilename()).toBe("afiche-de-la-feria-de-ciencias.png");
+  await page.getByRole("button", { name: "Modificar" }).click();
+  await expect(page.getByLabel("Archivos por enviar").getByText(/KB/)).toBeVisible();
+  await compose(page, "Ponle fondo verde");
+  await expect(page.getByRole("img", { name: "ponle-fondo-verde.png" })).toBeVisible();
+  await page.getByRole("button", { name: "Crear imagen" }).click();
+  await expect(page.getByRole("button", { name: /^Modelo:/ })).toBeVisible();
+  await compose(page, "Gracias");
+  await expect(page.getByText("Respuesta simulada.")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 780 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("link", { name: "Creaciones" }).click();
+  await expect(page.getByLabel("Imágenes").getByRole("img")).toHaveCount(2);
+  await shot(page, "imagenes-creaciones");
+  await page.getByRole("link", { name: "Administración" }).click();
+  await page.getByRole("tab", { name: "Modelos" }).click();
+  await expect(page.getByText("por imagen")).toBeVisible();
+});

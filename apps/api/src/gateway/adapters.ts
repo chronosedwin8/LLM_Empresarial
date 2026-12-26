@@ -1,0 +1,95 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { BedrockRuntimeClient, ConverseStreamCommand, type ContentBlock, type ImageFormat } from "@aws-sdk/client-bedrock-runtime";
+import type { Config } from "../config.ts";
+import { GoogleImageAdapter, SimulatedImageAdapter } from "./images.ts";
+import { estimateTokens, type ChatMessage, type ChatRequest, type ProviderAdapter, type Reasoning, type StreamEvent } from "./types.ts";
+
+/** Respuestas locales deterministas. No usa la red. */
+export class SimulatedAdapter implements ProviderAdapter {
+  delayMs: number;
+  constructor(delayMs = 25) { this.delayMs = delayMs; }
+  async *stream({ messages, system, signal }: ChatRequest): AsyncIterable<StreamEvent> {
+    const last = messages.at(-1)?.content ?? "";
+    const files = (await Promise.all((messages.at(-1)?.files ?? []).map((f) => f.load()))).length;
+    let text = `**Respuesta simulada.** No se llamó a ningún proveedor.\n\nRecibí ${last.length} caracteres${files ? ` y ${files} imagen(es) o PDF` : ""} en el turno ${messages.length}:\n\n> ${last.slice(-200).replaceAll("\n", "\n> ")}\n\nLa respuesta real llegará con el mismo formato:\n\n1. Texto en streaming\n2. Listas y **énfasis**\n3. Código\n\n\`\`\`ts\nconst estado = "simulado";\n\`\`\`\n`;
+    if (last.includes("[[lento]]")) text += " palabra".repeat(400);
+    if (last.includes("[[web]]")) text = "Tu página:\n\n```html saludo.html\n<!doctype html>\n<html lang=\"es\"><head><title>Saludo</title><link rel=\"stylesheet\" href=\"estilo.css\"></head>\n<body><h1>Hola, Colegio</h1><button onclick=\"document.querySelector('h1').textContent='Cambió'\">Probar</button></body></html>\n```\n\n```css estilo.css\nh1 { color: rgb(15, 92, 92); }\n```\n\n```python calculo.py\ntotal = 1 + 1\nprint(total)\n```\n";
+    let out = "";
+    for (const word of text.match(/\s*\S+/g) ?? []) {
+      await sleep(this.delayMs, undefined, { signal });
+      out += word;
+      yield { type: "delta", text: word };
+      if (last.includes("[[error]]") && out.length > 40) throw new Error("Fallo simulado del proveedor");
+    }
+    const input = estimateTokens(system) + messages.reduce((n, m) => n + estimateTokens(m.content), 0);
+    yield { type: "usage", usage: { inputTokens: input, outputTokens: estimateTokens(out), cacheReadTokens: 0, cacheWriteTokens: 0 } };
+  }
+}
+
+/** Cada familia de modelos pide el razonamiento con un campo distinto. */
+export function reasoningFields({ style, level }: Reasoning, maxTokens: number): Record<string, string | Record<string, string | number>> | undefined {
+  const off = level === "off";
+  switch (style) {
+    case "effort": return { reasoning_effort: off ? "none" : level };
+    case "nova": return { reasoningConfig: off ? { type: "disabled" } : { type: "enabled", maxReasoningEffort: level } };
+    case "claude": return off ? { thinking: { type: "disabled" } } : { thinking: { type: "adaptive" }, output_config: { effort: level } };
+    case "claude-budget": return off ? undefined : { thinking: { type: "enabled", budget_tokens: Math.max(1024, Math.floor(maxTokens / { low: 8, medium: 4, high: 2 }[level])) } };
+    default: throw new Error(`Razonamiento desconocido: ${style}`);
+  }
+}
+
+export class BedrockConverseAdapter implements ProviderAdapter {
+  #client: BedrockRuntimeClient;
+  constructor(region: string, client?: BedrockRuntimeClient) {
+    // Los reintentos del SDK ocurren solo antes de que empiece el stream.
+    this.#client = client ?? new BedrockRuntimeClient({ region, maxAttempts: 3 });
+  }
+  async #content(m: ChatMessage): Promise<ContentBlock[]> {
+    const blocks: ContentBlock[] = [{ text: m.content }];
+    for (const [i, f] of (m.files ?? []).entries()) {
+      const source = { bytes: await f.load() };
+      // Nombre neutro: AWS lo recomienda porque el modelo podría leerlo como instrucción.
+      blocks.push(f.kind === "image" ? { image: { format: f.format as ImageFormat, source } } : { document: { format: "pdf", name: `Documento ${i + 1}`, source } });
+    }
+    return blocks;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
+    const messages = await Promise.all(req.messages.map(async (m) => ({ role: m.role, content: await this.#content(m) })));
+    const res = await this.#client.send(
+      new ConverseStreamCommand({
+        modelId: req.providerModelId,
+        system: [{ text: req.system }],
+        messages,
+        inferenceConfig: { maxTokens: req.maxOutputTokens },
+        ...(req.reasoning && { additionalModelRequestFields: reasoningFields(req.reasoning, req.maxOutputTokens) }),
+      }),
+      { abortSignal: req.signal },
+    );
+    for await (const ev of res.stream ?? []) {
+      const text = ev.contentBlockDelta?.delta?.text;
+      if (text) yield { type: "delta", text };
+      if (ev.messageStop?.stopReason === "max_tokens") yield { type: "truncated" };
+      const u = ev.metadata?.usage;
+      if (u)
+        yield {
+          type: "usage",
+          usage: { inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0, cacheReadTokens: u.cacheReadInputTokens ?? 0, cacheWriteTokens: u.cacheWriteInputTokens ?? 0 },
+        };
+    }
+  }
+}
+
+/** En modo simulado ni siquiera se construye el cliente de AWS. */
+export function createAdapters(config: Config): (adapter: string) => ProviderAdapter {
+  if (config.INFERENCE_MODE !== "live") {
+    const simulated = new SimulatedAdapter(), images = new SimulatedImageAdapter();
+    return (name) => (name === "google-image" ? images : simulated);
+  }
+  const bedrock = new BedrockConverseAdapter(config.AWS_REGION);
+  const google = new GoogleImageAdapter(config.GEMINI_API_KEY);
+  return (name) => {
+    if (name === "bedrock-converse") return bedrock;
+    if (name === "google-image") return google;
+    throw new Error(`Adaptador desconocido: ${name}`);
+  };
+}
