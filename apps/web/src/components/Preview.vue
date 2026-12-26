@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { frame, kindLabel, save, toHtml, type Creation } from "../creations";
+import ExportMenu from "./ExportMenu.vue";
 const props = defineProps<{ files: Creation[]; index: number }>();
 const emit = defineEmits<{ close: [] }>();
+const error = ref("");
+/** Solo lo que es un documento o una tabla se puede pasar a Word, PDF o Excel. */
+const exportable = computed(() => /\.(md|csv|tsv|txt)$/i.test(file.value.name));
 const file = computed(() => props.files[props.index]!);
 const tab = ref<"view" | "code">("view"), box = ref<HTMLIFrameElement>(), copied = ref(false);
-watch(file, (f) => { tab.value = f.kind ? "view" : "code"; copied.value = false; }, { immediate: true });
+watch(file, (f) => { tab.value = f.kind ? "view" : "code"; copied.value = false; error.value = ""; }, { immediate: true });
 const source = computed(() => frame(file.value, props.files));
 async function copy() { try { await navigator.clipboard.writeText(file.value.text); copied.value = true; setTimeout(() => (copied.value = false), 1500); } catch { /* el código sigue visible para copiarlo a mano */ } }
 </script>
@@ -19,10 +23,12 @@ async function copy() { try { await navigator.clipboard.writeText(file.value.tex
         <button v-if="tab === 'view' && file.kind !== 'document'" class="link" @click="box?.requestFullscreen()">Pantalla completa</button>
       </template>
       <button class="link" @click="copy">{{ copied ? "Copiado" : "Copiar" }}</button>
+      <ExportMenu v-if="exportable" :source="{ content: file.text, name: file.name }" :sheet="/\.(csv|tsv)$/i.test(file.name) || /^\s*\|.*\|\s*$/m.test(file.text)" @fail="error = $event" />
       <a v-if="file.href" class="link" :href="file.href" :download="file.name">Descargar</a>
       <button v-else class="link" @click="save(file.name, file.text)">Descargar</button>
       <button class="link" @click="emit('close')">Cerrar</button>
     </div>
+    <p v-if="error" class="error px-3 py-2" role="alert">{{ error }}</p>
     <template v-if="tab === 'view' && file.kind">
       <div v-if="file.kind === 'document'" class="prose min-h-0 flex-1 overflow-y-auto p-5" v-html="toHtml(file.text, false)" />
       <!-- Sin allow-same-origin: lo generado no puede leer la sesión ni la aplicación. -->

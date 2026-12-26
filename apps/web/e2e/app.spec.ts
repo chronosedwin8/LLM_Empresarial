@@ -105,7 +105,7 @@ test("administrador invita, la persona entra y agota su presupuesto", async ({ p
   await page.getByRole("link", { name: "Consumo" }).click();
   await expect(page.getByRole("cell", { name: "Ana" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "Finanzas" })).toBeVisible();
-  await expect(page.locator('nav .font-medium')).toHaveText(["Consumo"]);
+  await expect(page.locator('nav .font-bold')).toHaveText(["Consumo"]);
   await shot(page, "consumo");
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Auditoría" }).click();
@@ -301,7 +301,7 @@ test("imágenes: crear, modificar, seguir conversando y verla en creaciones", as
   await compose(page, "Afiche de la feria de ciencias");
   const picture = page.getByRole("img", { name: "afiche-de-la-feria-de-ciencias.png" });
   await expect(picture).toBeVisible();
-  expect(await picture.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([640, 360]);
+  await expect.poll(() => picture.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([640, 360]);
   await shot(page, "imagen");
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Descargar" }).click();

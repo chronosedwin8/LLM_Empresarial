@@ -10,24 +10,30 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "files:to-s3": "node --env-file=../../.env scripts/files-to-s3.ts",
+    "brand:import": "node --env-file=../../.env scripts/import-brand.ts",
     "test:live": "node --env-file=../../.env scripts/test-live.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1197.0",
     "@aws-sdk/client-s3": "^3.1197.0",
+    "@expo-google-fonts/roboto-condensed": "^0.4.2",
     "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^11.0.0",
+    "@fontsource/roboto-condensed": "^6.0.0",
     "exceljs": "^4.4.0",
     "fastify": "^5.12.10",
     "fflate": "^0.8.4",
     "marked": "^18.4.4",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "24",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
+    "sharp": "^0.35.6",
     "typescript": "5.9",
     "vitest": "^5.1.2"
   }

@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, ApiError, carried, int, levelName, queries, size, upload, usd, type FileInfo, type Level, type ModelInfo } from "../api";
+import { brand, art } from "../brand";
+import ExportMenu from "../components/ExportMenu.vue";
 import FilePicker from "../components/FilePicker.vue";
 import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
@@ -79,8 +81,13 @@ const problem = (f: Pending) => f.error
   ?? (f.info?.kind === "image" && !model.value?.capabilities.image_input ? `${model.value?.display_name} no admite imágenes.` : undefined)
   ?? (f.info?.kind === "pdf" && !model.value?.capabilities.pdf_input ? `${model.value?.display_name} no puede leer PDF escaneados.` : undefined);
 const blocked = computed(() => pending.value.some((f) => !f.info || problem(f)));
+const broken = computed(() => pending.value.some((f) => problem(f)));
 let fileKey = 0;
-async function addFiles(files: Iterable<File>) {
+/** Enviar mientras se procesa un archivo espera a que termine, en lugar de perder el Enter. */
+let uploads: Promise<unknown> = Promise.resolve();
+const waiting = ref(false);
+const addFiles = (files: Iterable<File>) => { const task = uploadAll(files); uploads = Promise.all([uploads, task]); return task; };
+async function uploadAll(files: Iterable<File>) {
   const chosen = [...files];
   if (pending.value.length + chosen.length > 10) { error.value = "Puedes adjuntar hasta 10 archivos por mensaje."; return; }
   error.value = "";
@@ -193,9 +200,11 @@ async function send(content: string | undefined, replaceMessageId?: string, file
   finally { sending.value = false; }
 }
 async function submit() {
+  if (!draft.value.trim() || waiting.value) return;
+  waiting.value = true;
+  try { await Promise.all([ready, uploads]); } catch (e) { fail(e); return; } finally { waiting.value = false; }
   const text = draft.value.trim();
   if (!text || blocked.value) return;
-  try { await ready; } catch (e) { fail(e); return; }
   if (await send(text, undefined, pending.value.map((f) => f.info!.id))) { draft.value = ""; pending.value = []; await nextTick(); grow(); }
 }
 async function saveEdit(m: Msg) { const text = editText.value.trim(); if (text && (await send(text, m.id, [], isImage(messages.value[messages.value.indexOf(m) + 1]?.model_id)))) editing.value = ""; }
@@ -251,7 +260,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
       <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto max-w-3xl space-y-6 px-4 py-6">
           <div v-if="!messages.length" class="pt-[18vh] text-center">
-            <h1 class="text-2xl font-semibold">¿En qué trabajamos?</h1>
+            <h1 class="text-3xl font-bold">¿En qué trabajamos?</h1>
             <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ admin ? "su costo" : "cuántas consultas usó" }}.</p>
           </div>
           <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role !== 'user' ? 'Asistente' : m.user_id === me?.userId ? 'Tú' : m.author">
@@ -289,6 +298,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
               <p v-if="m.status === 'stopped'" class="mt-2 text-sm text-muted">Respuesta detenida.</p>
               <div v-if="m.status !== 'streaming'" class="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
                 <button v-if="m.content" class="link" @click="copy(m)">{{ copied === m.id ? "Copiado" : "Copiar" }}</button>
+                <ExportMenu v-if="m.content && !live" :source="{ messageId: m.id }" :sheet="/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|[\s:|-]*$/m.test(m.content)" @fail="error = $event" />
                 <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
                 <span class="ml-1">{{ modelName(m.model_id) }}</span>
                 <span v-if="m.usage_status" :title="admin ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
@@ -322,7 +332,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
             <span v-else-if="model?.capabilities.reasoning" class="px-1 text-sm text-muted" title="Este modelo no permite ajustar el razonamiento. Elige otro para cambiarlo.">Razona siempre</span>
             <span v-if="loaded && !models.length" class="text-sm text-muted">No tienes modelos asignados. Consulta al administrador.</span>
             <button v-if="live" type="button" class="btn ml-auto" @click="stop">Detener</button>
-            <button v-else class="btn btn-main ml-auto" :disabled="!draft.trim() || sending || !model || blocked">Enviar</button>
+            <button v-else class="btn btn-main ml-auto" :disabled="!draft.trim() || sending || waiting || !model || broken">{{ waiting ? "Procesando…" : "Enviar" }}</button>
           </div>
         </div>
       </form>

@@ -2,6 +2,7 @@ import { createPinia } from "pinia";
 import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
+import { loadBrand } from "./brand";
 import { useSession } from "./session";
 import "./style.css";
 
@@ -30,4 +31,5 @@ router.beforeEach(async (to) => {
 });
 // Solo si había sesión: la comprobación inicial también responde 401 y no debe sacar de una invitación.
 window.addEventListener("aiw:logout", () => { const s = useSession(); if (s.me) { s.me = null; void router.push("/entrar"); } });
-app.use(router).mount("#app");
+// La identidad se aplica antes de dibujar, para que no se vea un cambio de colores.
+void loadBrand().finally(() => app.use(router).mount("#app"));

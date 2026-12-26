@@ -2,6 +2,8 @@
 import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../api";
+import { brand } from "../brand";
+import Logo from "../components/Logo.vue";
 import { useSession } from "../session";
 const route = useRoute();
 const router = useRouter();
@@ -24,10 +26,16 @@ async function submit() {
 }
 </script>
 <template>
-  <main class="grid min-h-full place-items-center p-4">
-    <form class="card w-full max-w-sm space-y-4 p-6" @submit.prevent="submit">
+  <main class="flex min-h-full flex-col">
+    <div class="stripe shrink-0" />
+    <div class="flex flex-1">
+    <!-- La portada de la plantilla institucional, sin alterar: solo se recorta por la izquierda, que es color plano. -->
+    <div v-if="brand.files.includes('portada.jpg')" class="hidden flex-1 bg-cover bg-right lg:block" style="background-image: url(/api/brand/portada.jpg)" />
+    <div class="grid flex-1 place-items-center p-4 lg:max-w-xl">
+    <form class="w-full max-w-sm space-y-4 p-6" @submit.prevent="submit">
+      <Logo class="mb-8 h-28" />
       <div>
-        <h1 class="text-xl font-semibold">{{ token ? "Crea tu cuenta" : "Entrar a AI Workspace" }}</h1>
+        <h1 class="text-2xl font-bold">{{ token ? "Crea tu cuenta" : "Entrar a AI Workspace" }}</h1>
         <p v-if="token && !invalid" class="mt-1 text-sm text-muted">Te invitaron a unirte con {{ email }}.</p>
       </div>
       <template v-if="!invalid">
@@ -42,6 +50,6 @@ async function submit() {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button v-if="!invalid" class="btn btn-main w-full" :disabled="busy">{{ token ? "Crear cuenta" : "Entrar" }}</button>
       <RouterLink v-else class="btn w-full" to="/entrar">Ir a la entrada</RouterLink>
-    </form>
+    </form></div></div>
   </main>
 </template>

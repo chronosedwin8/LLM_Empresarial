@@ -86,7 +86,7 @@ watch(tab, () => { notice.value = ""; managing.value = ""; void run(async () => 
 </script>
 <template>
   <div class="h-full overflow-y-auto"><div class="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
-    <h1 class="text-xl font-semibold">Administración</h1>
+    <h1 class="text-2xl font-bold">Administración</h1>
     <div class="flex flex-wrap gap-1 border-b border-line" role="tablist">
       <button v-for="t in tabs" :key="t" role="tab" :aria-selected="tab === t" class="-mb-px border-b-2 px-3 py-2 text-sm" :class="tab === t ? 'border-accent font-medium' : 'border-transparent text-muted hover:text-ink'" @click="tab = t">{{ t }}</button>
     </div>

@@ -1,24 +1,32 @@
 @import "tailwindcss";
+@import "@fontsource/roboto-condensed/latin-400.css";
+@import "@fontsource/roboto-condensed/latin-700.css";
 
+/* Colores de la organización: main.ts los reemplaza por los de su identidad. El resto se deriva de ellos. */
 :root {
-  --bg: #f6f8f8; --panel: #ffffff; --side: #ebf0f0; --line: #d5dede; --ink: #15211f; --muted: #566664;
-  --accent: #0f5c5c; --accent-ink: #ffffff; --soft: #dcebea; --danger: #a32d2d; --warn-bg: #fdf1d7; --warn-ink: #6b4700;
+  --brand: #1f4e79; --brand-accent: #b5482f; --brand-accent2: #e0b13a; --brand-dark: #16202b;
+  --bg: #f7f8fa; --panel: #ffffff; --side: #eff2f7; --line: #d6dce5; --ink: #11181e; --muted: #566070;
+  --accent: var(--brand); --accent-ink: #ffffff; --soft: color-mix(in oklab, var(--brand) 11%, #ffffff);
+  --danger: #b02a1c; --warn-bg: color-mix(in oklab, var(--brand-accent2) 24%, #ffffff); --warn-ink: #5c4300;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111817; --panel: #18211f; --side: #0d1312; --line: #2c3a38; --ink: #e6eeec; --muted: #98aaa7;
-    --accent: #5dbdb5; --accent-ink: #08201e; --soft: #1f3331; --danger: #f08c8c; --warn-bg: #3a2d10; --warn-ink: #f3d58f;
+    --bg: #10151c; --panel: #181f28; --side: #0c1016; --line: #2c3643; --ink: #e8ecf2; --muted: #9aa6b6;
+    --accent: color-mix(in oklab, var(--brand) 45%, #ffffff); --accent-ink: #0b1420; --soft: color-mix(in oklab, var(--brand) 38%, #181f28);
+    --danger: #f39184; --warn-bg: #3a2f10; --warn-ink: #f5dc92;
   }
 }
 @theme inline {
   --color-bg: var(--bg); --color-panel: var(--panel); --color-side: var(--side); --color-line: var(--line);
   --color-ink: var(--ink); --color-muted: var(--muted); --color-accent: var(--accent); --color-accent-ink: var(--accent-ink);
   --color-soft: var(--soft); --color-danger: var(--danger); --color-warn: var(--warn-bg); --color-warn-ink: var(--warn-ink);
+  --font-head: "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif;
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 @layer base {
   html, body, #app { height: 100%; }
   body { @apply bg-bg text-ink; }
+  h1, h2, h3 { font-family: var(--font-head); }
   button, select { cursor: pointer; }
   button:disabled { cursor: not-allowed; opacity: .5; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -29,6 +37,10 @@
   .link { @apply rounded px-1.5 py-1 text-xs text-muted hover:bg-soft hover:text-ink; }
   .field { @apply w-full rounded-md border border-line bg-panel px-3 py-2 text-sm; }
   .label { @apply mb-1 block text-sm font-medium; }
+  /* Los cuatro colores del identificador, en su orden. */
+  .stripe { height: 4px; background: linear-gradient(90deg, var(--brand-dark) 25%, var(--brand-accent) 25% 50%, var(--brand-accent2) 50% 75%, var(--brand) 75%); }
+  /* Dibujo de la línea gráfica: la imagen da la forma y el color sale del texto. */
+  .art { background: currentColor; mask: var(--art) center / contain no-repeat; }
   .card { @apply rounded-lg border border-line bg-panel; }
   .error { @apply text-sm text-danger; }
   .table { @apply w-full text-left text-sm; }

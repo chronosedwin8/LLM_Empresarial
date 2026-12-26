@@ -13,6 +13,8 @@ const schema = z.object({
   GEMINI_API_KEY: z.string().trim().optional(),
   MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8192),
   FILES_DIR: z.string().default(fileURLToPath(new URL("../../../data/files", import.meta.url))),
+  /** Identidad de la organización (scripts/import-brand.ts). Sin esa carpeta se usa un estilo neutro. */
+  BRAND_DIR: z.string().default(fileURLToPath(new URL("../../../data/marca", import.meta.url))),
   /** Con S3_BUCKET los archivos se guardan en S3; sin él, en FILES_DIR. En EC2 bastan el bucket y el rol de la instancia. */
   S3_BUCKET: z.string().trim().default(""),
   S3_REGION: z.string().trim().default(""),

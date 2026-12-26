@@ -45,7 +45,7 @@ async function remove() {
 <template>
   <div class="relative flex h-full">
     <div class="min-w-0 flex-1 overflow-y-auto"><div class="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
-      <h1 class="text-xl font-semibold">Biblioteca</h1>
+      <h1 class="text-2xl font-bold">Biblioteca</h1>
       <FileFilters :filter="filter" :formats="formats">
         <select v-model="filter.sort" class="field !w-auto" aria-label="Orden"><option value="recent">Más recientes</option><option value="name">Nombre</option><option value="size">Tamaño</option></select>
         <div class="flex" role="group" aria-label="Vista"><button type="button" class="btn !rounded-r-none" :class="{ '!bg-soft font-medium': layout === 'grid' }" :aria-pressed="layout === 'grid'" @click="layout = 'grid'">Cuadrícula</button><button type="button" class="btn !rounded-l-none !border-l-0" :class="{ '!bg-soft font-medium': layout === 'list' }" :aria-pressed="layout === 'list'" @click="layout = 'list'">Lista</button></div>

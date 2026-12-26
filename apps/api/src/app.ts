@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { ZodError } from "zod";
 import type { Config } from "./config.ts";
+import { Brand, brandRoutes } from "./brand.ts";
 import { createPool, withScope, type Db } from "./db.ts";
 import { hashToken } from "./auth.ts";
 import { HttpError } from "./errors.ts";
@@ -14,6 +15,7 @@ import { RunManager } from "./runs.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { exportRoutes } from "./routes/exports.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { maintain } from "./files/library.ts";
 import { createStore, type FileStore } from "./files/store.ts";
@@ -34,7 +36,7 @@ declare module "fastify" { interface FastifyRequest { ctx: Ctx }
 export const SESSION_COOKIE = "aiw_session";
 
 export interface Services {
-  config: Config; pool: pg.Pool; runs: RunManager; files: FileStore; simulated: boolean;
+  config: Config; pool: pg.Pool; runs: RunManager; files: FileStore; brand: Brand; simulated: boolean;
   adapterFor: (name: string) => ProviderAdapter;
   /** Transacción con el contexto del usuario autenticado. */
   tx: <T>(req: FastifyRequest, fn: (db: Db) => Promise<T>) => Promise<T>;
@@ -45,11 +47,11 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
   const app = Fastify({ logger: opts.logger ?? true, genReqId: () => randomUUID(), bodyLimit: 2 * 1024 * 1024 });
   const pool = createPool(config.DATABASE_URL);
   pool.on("error", (err) => app.log.error({ err }, "conexión inactiva perdida"));
-  const files = createStore(config);
+  const files = createStore(config), brand = new Brand(config.BRAND_DIR);
   const simulated = config.INFERENCE_MODE !== "live", adapterFor = opts.adapterFor ?? createAdapters(config);
   const runs = new RunManager(pool, app.log, files, { simulated, adapterFor });
   const s: Services = {
-    config, pool, runs, files, simulated, adapterFor,
+    config, pool, runs, files, brand, simulated, adapterFor,
     tx: (req, fn) => withScope(pool, req.ctx, fn),
   };
 
@@ -73,6 +75,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
   });
 
   app.get("/api/health", async () => { await pool.query("select 1"); return { ok: true, mode: config.INFERENCE_MODE }; });
+  await app.register(async (r) => brandRoutes(r, brand), { prefix: "/api" });
   await app.register(async (r) => authRoutes(r, s), { prefix: "/api" });
   await app.register(async (r) => {
     r.addHook("onRequest", async (req) => { req.ctx = await loadSession(s, req); });
@@ -83,6 +86,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     chatRoutes(r, s);
     usageRoutes(r, s);
     fileRoutes(r, s);
+    exportRoutes(r, s);
     shareRoutes(r, s);
     await r.register(async (a) => {
       a.addHook("onRequest", async (req) => {

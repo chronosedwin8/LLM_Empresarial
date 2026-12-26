@@ -91,7 +91,7 @@ const usdHead = (cols: string[]) => cols.map((c) => (["Costo", "Por respuesta"].
 </script>
 <template>
   <div class="h-full overflow-y-auto"><div class="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-    <h1 class="text-xl font-semibold">Estadísticas</h1>
+    <h1 class="text-2xl font-bold">Estadísticas</h1>
     <div class="flex flex-wrap items-end gap-3">
       <div><label class="label" for="sp">Periodo</label><select id="sp" v-model="preset" class="field"><option v-for="(p, k) in presets" :key="k" :value="k">{{ p[0] }}</option></select></div>
       <template v-if="preset === 'custom'"><div><label class="label" for="sf">Desde</label><input id="sf" v-model="from" class="field" type="date" :max="to" /></div><div><label class="label" for="st">Hasta</label><input id="st" v-model="to" class="field" type="date" :min="from" :max="today" /></div></template>

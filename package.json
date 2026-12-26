@@ -15,6 +15,7 @@
     "typecheck": "pnpm --parallel -r typecheck",
     "build": "pnpm --filter web build",
     "files:to-s3": "pnpm --filter api files:to-s3",
+    "brand:import": "pnpm --filter api brand:import",
     "test:live": "pnpm --filter api test:live"
   }
 }
