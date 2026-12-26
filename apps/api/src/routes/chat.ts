@@ -11,7 +11,7 @@ import { linkFiles } from "../files/library.ts";
 import { ASPECTS, ceilingNano, costLevel, fitOutput, LEVELS, outputMargin, reasoningFor, toQueries, type Capabilities, type ChatFile, type PriceTier } from "../gateway/types.ts";
 import { IMAGE_TOKENS } from "../gateway/images.ts";
 import { DECK_PROMPT } from "../slides/schema.ts";
-import { assistantColumn, checkAssistant, loadAssistant } from "./assistants.ts";
+import { assistantColumn, checkAssistant, loadAssistant, temperatureOf } from "./assistants.ts";
 import { CODES_NOTE, conversationVault, describe, protect, type Counts } from "../privacy.ts";
 import { promptTokens, type RunSpec } from "../runs.ts";
 
@@ -247,7 +247,7 @@ export function chatRoutes(app: FastifyInstance, s: Services) {
       await db.query("update conversations set title=$2, model_id=coalesce($3,model_id), updated_at=now() where id=$1", [p.id, title, draws ? null : model.id]);
       return {
         assistantId: answer.id,
-        run: { tenantId, ownerId: conversation.user_id, userId, departmentId: departmentIds[0] ?? null, conversationId: p.id, messageId: answer.id, ledgerId, cache, providerModelId: model.provider_model_id, system, messages: history, maxOutputTokens, modelMaxOutput: model.max_output_tokens, reasoning, maxRequestNano, ...(draws && { aspect: b.aspect, imageName: slug(current.content), imageTokens: IMAGE_TOKENS }), prices, adapter: protect(s.adapterFor(model.adapter), vault) },
+        run: { tenantId, ownerId: conversation.user_id, userId, departmentId: departmentIds[0] ?? null, conversationId: p.id, messageId: answer.id, ledgerId, cache, providerModelId: model.provider_model_id, system, messages: history, maxOutputTokens, temperature: model.capabilities.reasoning ? undefined : temperatureOf(assistant?.style), modelMaxOutput: model.max_output_tokens, reasoning, maxRequestNano, ...(draws && { aspect: b.aspect, imageName: slug(current.content), imageTokens: IMAGE_TOKENS }), prices, adapter: protect(s.adapterFor(model.adapter), vault) },
       };
     }).catch(async (err) => {
       // La transacción se deshizo: el registro del bloqueo va aparte.

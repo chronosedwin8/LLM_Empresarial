@@ -65,7 +65,7 @@ export class BedrockConverseAdapter implements ProviderAdapter {
         modelId: req.providerModelId,
         system: [{ text: req.system }, ...(req.cache && !fixed ? [point] : [])],
         messages,
-        inferenceConfig: { maxTokens: req.maxOutputTokens },
+        inferenceConfig: { maxTokens: req.maxOutputTokens, ...(req.temperature !== undefined && (!req.reasoning || req.reasoning.level === "off") && { temperature: req.temperature }) },
         ...(req.reasoning && { additionalModelRequestFields: reasoningFields(req.reasoning, req.maxOutputTokens) }),
       }),
       { abortSignal: req.signal },

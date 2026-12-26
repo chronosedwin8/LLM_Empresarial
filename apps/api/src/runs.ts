@@ -17,7 +17,7 @@ export interface RunSpec {
   providerModelId: string; system: string; messages: ChatMessage[]; maxOutputTokens: number;
   /** Techo del modelo, para reintentar con más margen si gastó todo razonando. */
   modelMaxOutput: number;
-  reasoning?: Reasoning;
+  reasoning?: Reasoning; temperature?: number;
   cache?: boolean;
   /** Tope de costo por mensaje, que comparten todos los tramos. */
   maxRequestNano: number;

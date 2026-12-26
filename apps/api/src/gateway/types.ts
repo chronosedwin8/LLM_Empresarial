@@ -21,6 +21,8 @@ export interface ChatRequest {
   messages: ChatMessage[];
   maxOutputTokens: number;
   reasoning?: Reasoning;
+  /** Solo se envía si el modelo no está razonando: varios proveedores no admiten ambas cosas. */
+  temperature?: number;
   /** Marca lo anterior al último mensaje para que el proveedor lo reutilice en el siguiente. */
   cache?: boolean;
   /** Proporción de la imagen que se pide. */

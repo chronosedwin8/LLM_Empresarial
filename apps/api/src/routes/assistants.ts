@@ -16,12 +16,15 @@ const taken = (message: string) => (e: { code?: string }) => { throw e.code === 
 const usable = (user: string) => `a.active and (not exists (select 1 from assistant_departments x where x.assistant_id=a.id)
   or exists (select 1 from assistant_departments x join department_members d on d.department_id=x.department_id where x.assistant_id=a.id and d.user_id=${user}))`;
 
-export interface Assistant { name: string; instructions: string; files: ContextFile[] }
+/** Precisión o creatividad. Sin valor, el modelo usa el suyo. */
+const STYLES = { precise: 0.2, balanced: undefined, creative: 0.8 } as const;
+export const temperatureOf = (style?: keyof typeof STYLES) => style && STYLES[style];
+export interface Assistant { name: string; style: keyof typeof STYLES; instructions: string; files: ContextFile[] }
 /** Vale mientras quien creó la conversación conserve el acceso; quien colabora en ella no lo necesita. */
 export async function loadAssistant(db: Db, assistantId: string | null, ownerId: string): Promise<Assistant | undefined> {
   if (!assistantId) return;
   return (await db.query(
-    `select a.name, a.instructions, coalesce((select json_agg(json_build_object('id',f.id,'name',f.name,'kind','text','format',f.format,'content',f.content,'tokens',f.tokens,'size_bytes',f.size_bytes,'deleted',false) order by f.created_at, f.id)
+    `select a.name, a.style, a.instructions, coalesce((select json_agg(json_build_object('id',f.id,'name',f.name,'kind','text','format',f.format,'content',f.content,'tokens',f.tokens,'size_bytes',f.size_bytes,'deleted',false) order by f.created_at, f.id)
        from assistant_files f where f.assistant_id=a.id), '[]') as files
      from assistants a where a.id=$1 and ${usable("$2")}`, [assistantId, ownerId])).rows[0];
 }
@@ -39,7 +42,7 @@ const templateFields = {
 };
 export function assistantRoutes(app: FastifyInstance, s: Services) {
   app.get("/assistants", (req) => s.tx(req, async (db) =>
-    (await db.query(`select a.id, a.name, a.description, a.model_id from assistants a where ${usable("$1")} order by a.name`, [req.ctx.userId])).rows));
+    (await db.query(`select a.id, a.name, a.area, a.icon, a.outputs, a.description, a.model_id from assistants a where ${usable("$1")} order by a.area = '' desc, a.name`, [req.ctx.userId])).rows));
 
   // Las publicadas las administra quien administra la organización; las personales, su dueño.
   app.get("/templates", (req) => s.tx(req, async (db) =>
@@ -91,6 +94,7 @@ export function assistantRoutes(app: FastifyInstance, s: Services) {
 }
 
 const fields = {
+  area: z.string().trim().max(40), icon: z.string().regex(/^[a-z]{1,20}$/), style: z.enum(["precise", "balanced", "creative"]), outputs: z.array(z.string().trim().min(1).max(80)).max(8, "Hasta 8 entregables."),
   name: z.string().trim().min(1, "Escribe un nombre.").max(80), description: z.string().trim().max(200),
   instructions: z.string().trim().min(1, "Escribe las instrucciones.").max(12_000),
   modelId: z.string().max(100).nullable(), active: z.boolean(), departmentIds: z.array(uuid).max(50),
@@ -98,7 +102,7 @@ const fields = {
 export function assistantAdminRoutes(app: FastifyInstance, s: Services) {
   app.get("/assistants", (req) => s.tx(req, async (db) =>
     (await db.query(
-      `select a.id, a.name, a.description, a.instructions, a.model_id, a.active, array(select department_id from assistant_departments d where d.assistant_id=a.id) as department_ids,
+      `select a.id, a.name, a.area, a.icon, a.style, a.outputs, a.description, a.instructions, a.model_id, a.active, array(select department_id from assistant_departments d where d.assistant_id=a.id) as department_ids,
          coalesce((select json_agg(json_build_object('id',f.id,'name',f.name,'size_bytes',f.size_bytes) order by f.created_at, f.id) from assistant_files f where f.assistant_id=a.id), '[]') as files
        from assistants a order by a.name`)).rows));
   async function setDepartments(db: Db, tenantId: string, assistantId: string, ids: string[]) {
@@ -107,10 +111,10 @@ export function assistantAdminRoutes(app: FastifyInstance, s: Services) {
   }
   const exists = taken("Ya existe un asistente con ese nombre.");
   app.post("/assistants", (req) => {
-    const b = z.object({ ...fields, description: fields.description.default(""), modelId: fields.modelId.default(null), active: fields.active.default(true), departmentIds: fields.departmentIds.default([]) }).parse(req.body);
+    const b = z.object({ ...fields, description: fields.description.default(""), modelId: fields.modelId.default(null), area: fields.area.default(""), icon: fields.icon.default("chat"), style: fields.style.default("balanced"), outputs: fields.outputs.default([]), active: fields.active.default(true), departmentIds: fields.departmentIds.default([]) }).parse(req.body);
     return s.tx(req, async (db) => {
-      const row = (await db.query("insert into assistants (tenant_id,name,description,instructions,model_id,active) values ($1,$2,$3,$4,$5,$6) returning id",
-        [req.ctx.tenantId, b.name, b.description, b.instructions, b.modelId, b.active])).rows[0];
+      const row = (await db.query("insert into assistants (tenant_id,name,description,instructions,model_id,active,area,icon,style,outputs) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id",
+        [req.ctx.tenantId, b.name, b.description, b.instructions, b.modelId, b.active, b.area, b.icon, b.style, b.outputs])).rows[0];
       await setDepartments(db, req.ctx.tenantId, row.id, b.departmentIds);
       await audit(db, req.ctx, "assistant.create", row.id, { name: b.name });
       return row;
@@ -121,8 +125,8 @@ export function assistantAdminRoutes(app: FastifyInstance, s: Services) {
     return s.tx(req, async (db) => {
       const row = (await db.query(
         `update assistants set name=coalesce($2,name), description=coalesce($3,description), instructions=coalesce($4,instructions), active=coalesce($5,active),
-           model_id=case when $6 then $7 else model_id end where id=$1 returning name`,
-        [p.id, b.name ?? null, b.description ?? null, b.instructions ?? null, b.active ?? null, b.modelId !== undefined, b.modelId ?? null])).rows[0];
+           model_id=case when $6 then $7 else model_id end, area=coalesce($8,area), icon=coalesce($9,icon), style=coalesce($10,style), outputs=coalesce($11,outputs) where id=$1 returning name`,
+        [p.id, b.name ?? null, b.description ?? null, b.instructions ?? null, b.active ?? null, b.modelId !== undefined, b.modelId ?? null, b.area ?? null, b.icon ?? null, b.style ?? null, b.outputs ?? null])).rows[0];
       if (!row) throw notFound();
       if (b.departmentIds) await setDepartments(db, req.ctx.tenantId, p.id, b.departmentIds);
       await audit(db, req.ctx, "assistant.update", p.id, { name: row.name });

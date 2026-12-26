@@ -38,7 +38,7 @@ it("un asistente llega a sus departamentos con instrucciones y documentos, sin s
   expect((await add("logo.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))).statusCode).toBe(400);
 
   const listed = (await inDept!("GET", "/assistants")).body;
-  expect(listed).toEqual([{ id: made.body.id, name: "Guía", description: "Orienta", model_id: "claude-haiku-5-5" }]); // sin instrucciones
+  expect(listed).toEqual([{ id: made.body.id, name: "Guía", description: "Orienta", area: "", icon: "chat", outputs: [], model_id: "claude-haiku-5-5" }]); // sin instrucciones
   expect((await outside!("GET", "/assistants")).body).toEqual([]);
   expect((await outside!("POST", "/conversations", { assistantId: made.body.id })).status).toBe(404);
 
@@ -87,10 +87,19 @@ it("el contenido inicial se agrega una sola vez", async () => {
   await db.connect();
   try {
     await db.query("select set_config('app.tenant_id',$1,false), set_config('app.user_id',$2,false)", [t.tenantId, t.users[0]!.id]);
-    expect(await addStarter(db, t.tenantId, t.users[0]!.id)).toBe(8);
+    expect(await addStarter(db, t.tenantId, t.users[0]!.id)).toBe(24);
     expect(await addStarter(db, t.tenantId, t.users[0]!.id)).toBe(0);
   } finally { await db.end(); }
   const api = await client(app, t.users[0]!.email);
-  expect((await api("GET", "/templates")).body).toHaveLength(5);
-  expect((await api("GET", "/assistants")).body).toHaveLength(3);
+  expect((await api("GET", "/templates")).body).toHaveLength(11);
+  const list = (await api("GET", "/assistants")).body;
+  expect(list).toHaveLength(13);
+  const legal = list.find((a: any) => a.name === "Jurídico y Contractual");
+  expect(legal).toMatchObject({ area: "Jurídica", icon: "scale", outputs: expect.arrayContaining(["Matriz de obligaciones y vencimientos"]) });
+  // Las instrucciones y el documento de referencia viajan completos, y el estilo se respeta.
+  for (const a of list.filter((x: any) => x.area)) {
+    const id = (await api("POST", "/conversations", { assistantId: a.id })).body.id, r = await ask(api, id, "Hola");
+    expect(r.system, a.name).toMatch(/ROL\n[^]*LÍMITES[^]*<archivo nombre=/);
+    expect(r.temperature, a.name).toBe({ Comunicaciones: 0.8, Finanzas: 0.2, Compras: 0.2, "Jurídica": 0.2, "Tecnología": 0.2, "Datos y BI": 0.2 }[a.area as string]);
+  }
 });

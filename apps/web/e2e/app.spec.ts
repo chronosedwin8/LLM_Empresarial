@@ -552,6 +552,7 @@ test("asistentes y plantillas: crearlos, elegirlos y usarlos", async ({ page, br
   await page.getByLabel("Nombre").fill("Guía de admisiones");
   await page.getByLabel("Para qué sirve").fill("Responde dudas de familias nuevas");
   await page.getByLabel("Instrucciones").fill("Responde con amabilidad.");
+  await page.getByLabel("Entregables").fill("Guía de matrícula\nCarta de bienvenida");
   await page.getByLabel("Agregar documentos").setInputFiles({ name: "requisitos.txt", mimeType: "text/plain", buffer: Buffer.from("Se pide el registro civil.") });
   await expect(page.getByRole("list", { name: "Documentos del asistente" })).toContainText("requisitos.txt");
   await shot(page, "asistente-form");
@@ -567,8 +568,14 @@ test("asistentes y plantillas: crearlos, elegirlos y usarlos", async ({ page, br
 
   const other = await (await browser.newContext()).newPage();
   await login(other, t.users[1]!.email);
-  await other.getByRole("button", { name: /^Guía de admisiones/ }).click();
+  await other.getByRole("button", { name: "Guía de admisiones" }).hover();
+  await expect(other.getByRole("tooltip")).toContainText("Responde dudas de familias nuevas");
+  await other.getByRole("button", { name: "Guía de admisiones" }).click();
+  await expect(other.getByRole("tooltip")).toHaveCount(0);
   await expect(other.getByText("Asistente: Guía de admisiones")).toBeVisible();
+  await other.getByRole("button", { name: "Carta de bienvenida" }).click();
+  await expect(other.getByLabel("Mensaje")).toHaveValue("Prepara este entregable: Carta de bienvenida.\n\nInformación: ");
+  await other.getByLabel("Mensaje").fill("");
   await other.getByRole("button", { name: "Circular" }).click();
   await other.getByLabel("Grado").fill("quinto");
   await shot(other, "plantilla-usar");

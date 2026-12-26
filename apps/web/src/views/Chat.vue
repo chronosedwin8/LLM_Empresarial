@@ -5,6 +5,7 @@ import { api, ApiError, carried, int, levelName, size, upload, type FileInfo, ty
 import { brand, art } from "../brand";
 import ExportMenu from "../components/ExportMenu.vue";
 import FilePicker from "../components/FilePicker.vue";
+import AssistantPicker, { type AssistantInfo as Assistant } from "../components/AssistantPicker.vue";
 import Icon from "../components/Icon.vue";
 import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
@@ -26,7 +27,6 @@ const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([
 const search = ref(""), archived = ref(false), menu = ref(false);
 const modelId = ref(""), draft = ref(""), error = ref(""), sending = ref(false), copied = ref("");
 const editing = ref(""), editText = ref(""), renaming = ref(""), renameText = ref(""), deleting = ref("");
-interface Assistant { id: string; name: string; description: string; model_id: string | null }
 /** Se elige antes del primer mensaje; después pertenece a la conversación. */
 const assistants = ref<Assistant[]>([]), assistant = ref<Assistant>(), templates = ref<Template[]>([]), templating = ref<string>();
 const loadStart = async () => { [assistants.value, templates.value] = await Promise.all([api<Assistant[]>("GET", "/assistants"), api<Template[]>("GET", "/templates")]); };
@@ -292,9 +292,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
             <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ dollars ? "su costo" : "cuántas consultas usó" }}.</p>
             <template v-if="!current">
               <section v-if="assistants.length" class="mt-8 text-left" aria-labelledby="as"><h2 id="as" class="mb-2 font-medium">Asistentes</h2>
-                <div class="grid max-h-72 gap-2 overflow-y-auto p-0.5 sm:grid-cols-2">
-                  <button v-for="a in assistants" :key="a.id" type="button" class="card px-3 py-2.5 text-left hover:border-accent" :class="{ '!border-accent !bg-soft': assistant?.id === a.id }" :aria-pressed="assistant?.id === a.id" @click="choose(a)"><span class="block font-medium">{{ a.name }}</span><span class="block text-sm text-muted">{{ a.description }}</span></button>
-                </div></section>
+                <AssistantPicker :list="assistants" :selected="assistant?.id" @choose="choose" /></section>
               <section class="mt-6 text-left" aria-labelledby="ts"><h2 id="ts" class="mb-2 font-medium">Plantillas</h2>
                 <div class="flex flex-wrap gap-2">
                   <button v-for="t in templates.slice(0, 6)" :key="t.id" type="button" class="btn" :title="t.description" @click="templating = t.id">{{ t.title }}</button>
@@ -363,7 +361,8 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
           </li>
         </ul>
         <div class="card p-2 focus-within:border-accent" :class="{ '!border-accent !bg-soft': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="dropped">
-          <div v-if="!current && assistant" class="mb-1 flex items-center gap-2 border-b border-line px-2 pb-2 text-sm">Asistente: <b class="font-medium">{{ assistant.name }}</b><button type="button" class="link ml-auto" aria-label="Quitar asistente" @click="choose()">Quitar</button></div>
+          <div v-if="!current && assistant" class="mb-1 flex items-center gap-2 border-b border-line px-2 pb-2 text-sm"><Icon :name="assistant.icon" class="shrink-0 text-accent" /><span class="min-w-0">Asistente: <b class="font-medium">{{ assistant.name }}</b><span class="block text-xs text-muted">{{ assistant.description }}</span></span><button type="button" class="link ml-auto" aria-label="Quitar asistente" @click="choose()">Quitar</button></div>
+          <div v-if="!current && assistant?.outputs.length && !draft.trim()" class="flex flex-wrap gap-1.5 px-2 py-1" role="group" aria-label="Entregables"><button v-for="o in assistant.outputs" :key="o" type="button" class="rounded-full border border-line px-2.5 py-0.5 text-sm hover:border-accent hover:bg-soft" @click="useTemplate(`Prepara este entregable: ${o}.\n\nInformación: `)">{{ o }}</button></div>
           <div v-if="deck" class="mb-1 flex flex-wrap items-end gap-3 border-b border-line px-2 pb-2 text-sm">
             <div class="min-w-48 flex-1"><label class="label" for="da">¿Para quién es?</label><input id="da" v-model="deckOptions.audience" class="field" maxlength="80" placeholder="padres de familia, docentes…" /></div>
             <div><label class="label" for="dn">Diapositivas</label><select id="dn" v-model="deckOptions.slides" class="field"><option v-for="n in ['5', '8', '10', '15', '20']" :key="n">{{ n }}</option></select></div>
