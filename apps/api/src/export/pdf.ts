@@ -1,7 +1,10 @@
 import PDFDocument from "pdfkit";
 import { printFont, type Brand } from "../brand.ts";
+import { chartSvg, SERIES } from "../slides/chart.ts";
 import { plain, type Block, type Run } from "./blocks.ts";
 
+/** Parte del ancho que ocupa un gráfico. */
+const CHART = 0.78;
 const PAGE = { width: 612, height: 792 }, SIDE = 72;
 const SWAP: Record<string, string> = { "→": "->", "←": "<-", "≥": ">=", "≤": "<=", "≠": "!=", "☐": "[ ]", "☑": "[x]", "\u202f": " ", "\u2009": " ", "‑": "-" };
 
@@ -70,8 +73,34 @@ export function toPdf(blocks: Block[], title: string, brand: Brand): Promise<Buf
     doc.y += 12;
   }
 
+  /** Alto de lo que sigue a un título, para no dejarlo solo al final de una página. */
+  const following = (at: number): number => { const b = blocks[at + 1]; return b?.type === "heading" ? 30 + following(at + 1) : b?.type === "chart" ? width * CHART * 0.54 + 8 : b?.type === "table" && b.rows.length <= 8 ? 19.5 * (b.rows.length + 1) : 0; };
+  /** Dibuja el mismo SVG de las presentaciones. Solo entiende las figuras que produce `chartSvg`. */
+  function chart(b: Extract<Block, { type: "chart" }>) {
+    const many = b.chart.series.length > 1, svg = chartSvg(b.chart), k = (width * CHART) / 1300, h = 700 * k, x0 = SIDE + (width * (1 - CHART)) / 2;
+    room(h + (many ? 24 : 0) + 4);
+    if (many) { let x = SIDE; b.chart.series.forEach((s, i) => { doc.rect(x, doc.y + 1, 8, 8).fill(SERIES[i]!); doc.fillColor("#1a1f26").font("n").fontSize(9.5); const y = doc.y; doc.text(clean(s.nombre), x + 12, y, { lineBreak: false }); x += 28 + doc.widthOfString(clean(s.nombre)); doc.y = y; }); doc.y += 20; }
+    const y0 = doc.y, attr = (t: string, n: string) => new RegExp(` ${n}="([^"]*)"`).exec(t)?.[1], num = (t: string, n: string) => Number(attr(t, n) ?? 0);
+    const LINES: Record<string, string> = { grid: "#e3e7ec", base: "#9aa5af" }, unescape = (t: string) => t.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+    doc.save().translate(x0, y0).scale(k);
+    for (const [, tag, a, inner] of svg.matchAll(/<(path|line|rect|circle|text)\b([^>]*?)(?:\/>|>(?:(.*?)<\/text>)?)/gs) as Iterable<[string, string, string, string]>) {
+      const cls = attr(a!, "class") ?? "";
+      if (tag === "line" && LINES[cls]) doc.moveTo(num(a!, "x1"), num(a!, "y1")).lineTo(num(a!, "x2"), num(a!, "y2")).lineWidth(2).stroke(LINES[cls]);
+      else if (tag === "path") { doc.path(attr(a!, "d")!); if (cls === "line") doc.lineWidth(5).lineJoin("round").stroke(attr(a!, "stroke")!); else if (attr(a!, "stroke")) doc.lineWidth(4).fillAndStroke(attr(a!, "fill")!, "#ffffff"); else doc.fill(attr(a!, "fill")!); }
+      else if (tag === "rect" && attr(a!, "fill") !== "transparent") doc.roundedRect(num(a!, "x"), num(a!, "y"), num(a!, "width"), num(a!, "height"), 5).fill(attr(a!, "fill")!);
+      else if (tag === "circle") doc.circle(num(a!, "cx"), num(a!, "cy"), 8).lineWidth(3).fillAndStroke(attr(a!, "fill")!, "#ffffff");
+      else if (tag === "text") {
+        const size = cls === "big" ? 76 : cls === "lg" ? 30 : 26, bold = cls === "big" || cls === "val", lines = inner!.includes("<tspan") ? [...inner!.matchAll(/<tspan[^>]*>(.*?)<\/tspan>/g)].map((m) => m[1]!) : [inner!];
+        doc.font(bold ? "b" : "n").fontSize(size).fillColor(bold || cls === "lg" ? "#11181e" : "#46525d");
+        lines.forEach((l, i) => { const text = clean(unescape(l)), w = doc.widthOfString(text), anchor = attr(a!, "text-anchor"), x = num(a!, "x") - (anchor === "middle" ? w / 2 : anchor === "end" ? w : 0); doc.text(text, x, num(a!, "y") + i * 28 - size * 0.93, { lineBreak: false }); });
+      }
+    }
+    doc.restore(); doc.x = SIDE; doc.y = y0 + h + 6;
+  }
+
   for (const [at, b] of blocks.entries()) switch (b.type) {
-    case "heading": { const size = [20, 15, 12.5][b.level - 1]!; if (doc.y > top) doc.y += b.level === 1 ? 6 : 8; room(size * 4); write(b.runs, { size, bold: true, color: b.level === 3 ? "#11181e" : colors.primary, gap: 5 }); break; }
+    case "chart": chart(b); break;
+    case "heading": { const size = [20, 15, 12.5][b.level - 1]!; if (doc.y > top) doc.y += b.level === 1 ? 6 : 8; room(Math.max(size * 4, size * 2 + following(at))); write(b.runs, { size, bold: true, color: b.level === 3 ? "#11181e" : colors.primary, gap: 5 }); break; }
     case "paragraph": {
       if (!b.quote) { room(30); write(b.runs, { size: 11 }); break; }
       room(40); const y = doc.y, page = doc.bufferedPageRange().count; write(b.runs, { size: 11, x: SIDE + 14, width: width - 14, italic: true, color: "#3b4552" });

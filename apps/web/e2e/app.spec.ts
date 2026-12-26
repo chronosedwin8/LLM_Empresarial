@@ -461,3 +461,37 @@ test("presentaciones: pedirla, presentarla, responder y descargarla sin conexió
   await page.getByRole("button", { name: "Ver Presentación simulada.html" }).click();
   await expect(page.frameLocator("iframe").getByRole("heading", { name: "Presentación simulada" })).toBeVisible();
 });
+
+test("reporte de uso: el administrador y el responsable lo generan; los demás no", async ({ page, browser }) => {
+  const t = await makeTenant(["admin", "manager", "member"]);
+  await login(page, t.users[0]!.email);
+  await compose(page, "Resume el informe");
+  await expect(page.getByRole("button", { name: "Regenerar" })).toBeVisible();
+  await page.getByRole("link", { name: "Estadísticas" }).click();
+  await page.getByRole("button", { name: "Generar reporte" }).click();
+  await page.getByLabel("Periodo del reporte").selectOption("month");
+  await page.getByLabel("Formato del reporte").selectOption("docx");
+  await shot(page, "reporte");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Generar", exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/^Reporte de uso .*\.docx$/);
+  await expect(page.getByText("Reporte listo.")).toBeVisible();
+  // El proveedor simulado no redacta un análisis válido: se avisa y se usan reglas fijas.
+  await expect(page.getByText("no entregó un análisis confiable")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Biblioteca" }).click();
+  await expect(page.getByText(/Reporte de uso .*\.docx/).first()).toBeVisible();
+
+  const lead = await (await browser.newContext()).newPage();
+  await login(lead, t.users[1]!.email);
+  await lead.goto("/consumo");
+  await lead.getByRole("button", { name: "Generar reporte" }).click();
+  await expect(lead.getByLabel("Departamento del reporte")).toHaveCount(0);
+  await lead.getByRole("button", { name: "Generar", exact: true }).click();
+  await expect(lead.getByRole("alert")).toContainText("No perteneces a ningún departamento");
+  const person = await (await browser.newContext()).newPage();
+  await login(person, t.users[2]!.email);
+  await person.goto("/consumo");
+  await expect(person.getByRole("heading", { name: "Consumo" })).toBeVisible();
+  await expect(person.getByRole("button", { name: "Generar reporte" })).toHaveCount(0);
+});

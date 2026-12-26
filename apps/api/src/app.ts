@@ -20,6 +20,7 @@ import { fileRoutes } from "./routes/files.ts";
 import { maintain } from "./files/library.ts";
 import { createStore, type FileStore } from "./files/store.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { reportRoutes } from "./routes/reports.ts";
 import { statsRoutes } from "./routes/stats.ts";
 import { usageRoutes } from "./routes/usage.ts";
 
@@ -87,6 +88,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     usageRoutes(r, s);
     fileRoutes(r, s);
     exportRoutes(r, s);
+    reportRoutes(r, s);
     shareRoutes(r, s);
     await r.register(async (a) => {
       a.addHook("onRequest", async (req) => {

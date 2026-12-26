@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api, int, queries, usd } from "../api";
+import ReportDialog from "../components/ReportDialog.vue";
 import { useSession } from "../session";
 const s = useSession(), admin = s.me?.role === "admin";
+const reporting = ref(false);
 const days = ref(30), data = ref<any>(), error = ref("");
 watch(days, async () => { try { data.value = await api("GET", `/usage?days=${days.value}`); error.value = ""; } catch (e) { error.value = (e as Error).message; } }, { immediate: true });
 const scopes: Record<string, string> = { tenant: "Organización", department: "Departamento", user: "Usuario" };
@@ -13,7 +15,9 @@ const pct = (b: any) => (limit(b) ? Math.min(100, (spent(b) / limit(b)) * 100) :
 <template>
   <div class="h-full overflow-y-auto"><div class="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
     <div class="flex items-center justify-between gap-4">
-      <h1 class="text-2xl font-bold">Consumo</h1>
+      <h1 class="mr-auto text-2xl font-bold">Consumo</h1>
+      <button v-if="s.me?.role === 'manager'" type="button" class="btn btn-main" @click="reporting = true">Generar reporte</button>
+      <ReportDialog v-if="reporting" @close="reporting = false" />
       <select v-model="days" class="field !w-auto" aria-label="Periodo"><option :value="1">Último día</option><option :value="7">7 días</option><option :value="30">30 días</option><option :value="90">90 días</option></select>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>

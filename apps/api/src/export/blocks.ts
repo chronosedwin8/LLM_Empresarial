@@ -1,4 +1,5 @@
 import { marked, type Token, type Tokens } from "marked";
+import type { SlideOf } from "../slides/schema.ts";
 
 export interface Run { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; href?: string }
 export type Block =
@@ -7,6 +8,8 @@ export type Block =
   /** `list` distingue listas numeradas, para que cada una empiece desde su número. */
   | { type: "item"; level: number; ordered: boolean; list: number; n: number; runs: Run[] }
   | { type: "table"; title: string; head: Run[][]; rows: Run[][][]; align: ("left" | "center" | "right" | null)[] }
+  /** Solo lo crea el reporte de uso. Como un gráfico no se lee en voz alta ni se copia, siempre va junto a su tabla. */
+  | { type: "chart"; chart: SlideOf<"grafico"> }
   | { type: "code"; text: string }
   | { type: "rule" };
 

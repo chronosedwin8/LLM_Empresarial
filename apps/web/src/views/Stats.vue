@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { api, date, int, queries, usd } from "../api";
 import { save } from "../creations";
 import Columns from "../components/Columns.vue";
+import ReportDialog from "../components/ReportDialog.vue";
 
 type Measure = "cost" | "requests" | "queries";
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -17,6 +18,7 @@ const presets: Record<string, [string, string, string]> = {
 const preset = ref("30"), from = ref(ago(30)), to = ref(today);
 const department = ref(""), user = ref(""), model = ref(""), measure = ref<Measure>("cost");
 const options = ref<{ departments: any[]; users: any[]; models: any[] }>({ departments: [], users: [], models: [] });
+const reporting = ref(false);
 const data = ref<any>(), error = ref(""), loading = ref(false);
 watch(preset, (p) => { if (p !== "custom") [, from.value, to.value] = presets[p]!; });
 let turn = 0;
@@ -91,7 +93,8 @@ const usdHead = (cols: string[]) => cols.map((c) => (["Costo", "Por respuesta"].
 </script>
 <template>
   <div class="h-full overflow-y-auto"><div class="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-    <h1 class="text-2xl font-bold">Estadísticas</h1>
+    <div class="flex items-center justify-between gap-4"><h1 class="text-2xl font-bold">Estadísticas</h1><button type="button" class="btn btn-main" @click="reporting = true">Generar reporte</button></div>
+    <ReportDialog v-if="reporting" :from="from" :to="to" :department="department" :departments="options.departments" @close="reporting = false" />
     <div class="flex flex-wrap items-end gap-3">
       <div><label class="label" for="sp">Periodo</label><select id="sp" v-model="preset" class="field"><option v-for="(p, k) in presets" :key="k" :value="k">{{ p[0] }}</option></select></div>
       <template v-if="preset === 'custom'"><div><label class="label" for="sf">Desde</label><input id="sf" v-model="from" class="field" type="date" :max="to" /></div><div><label class="label" for="st">Hasta</label><input id="st" v-model="to" class="field" type="date" :min="from" :max="today" /></div></template>

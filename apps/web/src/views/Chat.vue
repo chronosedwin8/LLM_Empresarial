@@ -308,7 +308,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
               <p v-if="m.status === 'stopped'" class="mt-2 text-sm text-muted">Respuesta detenida.</p>
               <div v-if="m.status !== 'streaming'" class="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
                 <button v-if="m.content" class="link" @click="copy(m)">{{ copied === m.id ? "Copiado" : "Copiar" }}</button>
-                <ExportMenu v-if="m.content && !live" :source="{ messageId: m.id }" :sheet="/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|[\s:|-]*$/m.test(m.content)" @fail="error = $event" />
+                <ExportMenu v-if="m.content && !live && !m.content.includes('```presentacion')" :source="{ messageId: m.id }" :sheet="/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|[\s:|-]*$/m.test(m.content)" @fail="error = $event" />
                 <button v-if="i === messages.length - 1" class="link" :disabled="sending" @click="send(undefined, m.id, [], isImage(m.model_id))">Regenerar</button>
                 <span class="ml-1">{{ modelName(m.model_id) }}</span>
                 <span v-if="m.usage_status" :title="admin ? tokensOf(m) : undefined">· {{ spent(m) }}</span>
