@@ -8,7 +8,29 @@ import { extractPage } from "../files/files.ts";
 
 export interface Found { title: string; url: string; text: string; date?: string }
 export interface Page { url: string; title: string; text: string; links: { text: string; url: string }[] }
-export interface Web { /** Ausente si no hay buscador configurado: los enlaces se pueden leer igual. */ search?: (query: string, since?: string) => Promise<Found[]>; read: (url: string, signal: AbortSignal) => Promise<Page>; /** Precio de cada búsqueda, en nano-USD. */ searchNano: number }
+export interface Web { /** Ausente si no hay buscador configurado: los enlaces se pueden leer igual. */ search?: (query: string, since?: string) => Promise<Found[]>; read: (url: string, signal: AbortSignal) => Promise<Page>; /** TRM oficial de Colombia vigente en una fecha. */ trm?: (date: string, signal: AbortSignal) => Promise<Trm | undefined>; /** Precio de cada búsqueda, en nano-USD. */ searchNano: number }
+export interface Trm { value: number; from: string; to: string }
+export const TRM_PAGE = "https://www.datos.gov.co/d/32sa-8pi3";
+/** Publicada por la Superintendencia Financiera en los datos abiertos del Gobierno. La fecha llega ya validada. */
+export async function officialTrm(date: string, signal: AbortSignal, get: typeof fetch = fetch): Promise<Trm | undefined> {
+  const url = new URL("https://www.datos.gov.co/resource/32sa-8pi3.json");
+  url.searchParams.set("$where", `vigenciadesde <= '${date}' and vigenciahasta >= '${date}'`); url.searchParams.set("$limit", "1");
+  const r = await get(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+  if (!r.ok) throw new Error(`TRM: ${r.status}`);
+  const row = ((await r.json()) as Record<string, string>[])[0];
+  if (!row) return;
+  const value = Number(row.valor);
+  if (!(value > 0) || !row.vigenciadesde || !row.vigenciahasta) throw new Error("TRM: respuesta inesperada");
+  return { value, from: row.vigenciadesde.slice(0, 10), to: row.vigenciahasta.slice(0, 10) };
+}
+/** Aviso de un sitio que no admite lectura automática. Se respeta: se usa otra fuente. */
+export const isWall = (p: Page) => p.text.length < 3000 && /block page|access denied|acceso denegado|attention required|just a moment|captcha|are (?:you )?(?:a )?(?:human|robot)|no eres un robot|unusual traffic|enable javascript and cookies/i.test(`${p.title} ${p.text}`);
+/** Quita variantes de un mismo sitio para que lleguen fuentes distintas. */
+export function variety(found: Found[], query: string, max = 8) {
+  if (/\bsite:/i.test(query)) return found.slice(0, max);
+  const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } }, used = new Map<string, number>();
+  return found.filter((f) => { const h = host(f.url), n = used.get(h) ?? 0; used.set(h, n + 1); return n < 2; }).slice(0, max);
+}
 /** Mensaje pensado para que lo lea el modelo y pueda seguir. */
 export class WebError extends Error { override name = "WebError"; }
 
@@ -120,9 +142,10 @@ export function createWeb(config: Config): Web {
     return {
       searchNano: SEARCH_NANO,
       search: async (query) => [{ title: "Resultado simulado", url: "https://ejemplo.com/noticia", text: `Texto simulado sobre ${query}.`, date: "2026-12-01" }],
+      trm: async (date) => ({ value: 4000, from: date, to: date }),
       read: async (url) => ({ url, title: "Página simulada", text: `Contenido simulado de ${url}. No se usó la red.`, links: [] }),
     };
-  const web: Web = { searchNano: SEARCH_NANO, read: (url, signal) => readPage(url, signal) };
+  const web: Web = { searchNano: SEARCH_NANO, read: (url, signal) => readPage(url, signal), trm: officialTrm };
   if (config.WEB_SEARCH) {
     let client: Promise<{ send: (query: string, since?: string) => Promise<Found[]> }> | undefined;
     const open = async () => {
@@ -130,11 +153,11 @@ export function createWeb(config: Config): Web {
       const own = config.WEB_SEARCH_ACCESS_KEY_ID && { credentials: { accessKeyId: config.WEB_SEARCH_ACCESS_KEY_ID, secretAccessKey: config.WEB_SEARCH_SECRET_ACCESS_KEY } };
       const aws = new BedrockAgentCoreClient({ region: config.WEB_SEARCH_REGION || config.AWS_REGION, maxAttempts: 3, ...own });
       return { send: async (searchQuery: string, since?: string) => {
-        const r = await aws.send(new InvokeWebSearchCommand({ webSearchId: "web-search.v1", searchQuery, maxResults: 8, ...(since && { filters: { publishedDateFilter: { publishedAfter: new Date(since) } } }) }), { abortSignal: AbortSignal.timeout(20_000) });
+        const r = await aws.send(new InvokeWebSearchCommand({ webSearchId: "web-search.v1", searchQuery, maxResults: 20, ...(since && { filters: { publishedDateFilter: { publishedAfter: new Date(since) } } }) }), { abortSignal: AbortSignal.timeout(20_000) });
         return (r.results ?? []).flatMap((x) => (x.url && x.text ? [{ title: x.title ?? x.url, url: x.url, text: x.text, ...(x.publishedAt && { date: new Date(x.publishedAt).toISOString().slice(0, 10) }) }] : []));
       } };
     };
-    web.search = async (query, since) => (await (client ??= open())).send(query, since);
+    web.search = async (query, since) => variety(await (await (client ??= open())).send(query, since), query);
   }
   return web;
 }

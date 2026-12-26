@@ -6,7 +6,8 @@ import { BedrockConverseAdapter, VisibleText } from "../src/gateway/adapters.ts"
 import type { ChatRequest, ProviderAdapter, StreamEvent, ToolCall } from "../src/gateway/types.ts";
 import { Calculator } from "../src/tools/calc.ts";
 import { buildTables, describeTables, parseCsv } from "../src/tools/tables.ts";
-import { Allowed, isPublic, readPage, urlsIn, WebError, type Web } from "../src/tools/web.ts";
+import { Allowed, isPublic, readPage, urlsIn, WebError, type Web, isWall, officialTrm, variety } from "../src/tools/web.ts";
+import { Toolbox } from "../src/tools/index.ts";
 import { buildApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { client, makeApp, makeTenant, msg, PASSWORD, type App } from "./helpers.ts";
@@ -246,4 +247,44 @@ it("Bedrock: arma la petición de herramientas y devuelve intacto el razonamient
   expect(m.map((x: any) => x.content.some((b: any) => b.cachePoint))).toEqual([false, true, false, false, false]);
   const v = new VisibleText(); expect(v.add("Sale.\n\n<｜DSML｜function_calls") + v.end(true)).toBe("Sale.\n\n");
   const w = new VisibleText(); expect(w.add("si a < b") + w.add(" y c <") + w.end(false)).toBe("si a < b y c <");
+});
+
+it("la TRM llega del servicio oficial, y la búsqueda trae sitios distintos y avisa que son copias", async () => {
+  const signal = new AbortController().signal, asked: string[] = [];
+  const get = (rows: unknown, status = 200) => (async (u: URL) => { asked.push(u.searchParams.get("$where")!); return new Response(JSON.stringify(rows), { status }); }) as never;
+  expect(await officialTrm("2026-12-26", signal, get([{ valor: "3386.6", vigenciadesde: "2026-12-25T00:00:00.000", vigenciahasta: "2026-12-28T00:00:00.000" }]))).toEqual({ value: 3386.6, from: "2026-12-25", to: "2026-12-28" });
+  expect(asked[0]).toBe("vigenciadesde <= '2026-12-26' and vigenciahasta >= '2026-12-26'");
+  expect(await officialTrm("2030-01-01", signal, get([]))).toBeUndefined();
+  await expect(officialTrm("2026-12-26", signal, get([], 503))).rejects.toThrow();
+
+  const f = (url: string) => ({ title: "t", url, text: "x" }), many = [f("https://wise.com/a?1"), f("https://www.wise.com/a?2"), f("https://wise.com/a?3"), f("https://otro.co/")];
+  expect(variety(many, "dólar").map((x) => x.url)).toEqual([many[0]!.url, many[1]!.url, many[3]!.url]);
+  expect(variety(many, "dólar site:wise.com")).toHaveLength(4);
+
+  const box = new Toolbox({ vault: { restore: (s: string) => s, hide: (s: string) => s, hasCode: () => false } as never, question: "", timezone: "America/Bogota", allowed: new Allowed(),
+    web: { searchNano: 1, search: async () => many, read: async () => { throw new Error(); }, trm: async (d) => (d === "2026-12-26" ? { value: 3386.6, from: "2026-12-25", to: "2026-12-28" } : undefined) } });
+  const call = (id: string, name: string, input: object) => ({ id, name, input }) as never;
+  const r = await box.run([call("1", "consultar_trm", { fecha: "2026-12-26" }), call("2", "consultar_trm", { fecha: "2026-02-31' or 1=1" }), call("3", "consultar_trm", { fecha: "2030-01-01" }), call("4", "buscar_en_internet", { consulta: "dólar" })], signal, () => {});
+  expect(r[0]!.text).toContain("TRM: 3386.6"); expect(r[1]).toMatchObject({ error: true, text: expect.stringContaining("AAAA-MM-DD") });
+  expect(r[2]).toMatchObject({ error: true, text: expect.stringContaining("No hay TRM") }); expect(r[3]!.text).toContain("Copias guardadas");
+  box.close();
+
+  expect(isWall({ url: "", title: "Radware Block Page", text: "We apologize for the inconvenience", links: [] })).toBe(true);
+  expect(isWall({ url: "", title: "Precio", text: "El dólar cerró en 3.386", links: [] })).toBe(false);
+  // Si se pregunta por algo de hoy, las páginas se abren solas; una que falla no detiene la respuesta.
+  const now = new Toolbox({ vault: { restore: (s: string) => s, hide: (s: string) => s, hasCode: () => false } as never, question: "¿Precio del Bitcoin hoy?", timezone: "America/Bogota", allowed: new Allowed(),
+    web: { searchNano: 1, search: async () => many, read: async (url) => { if (url === many[0]!.url) throw new Error("caída"); return { url, title: "En vivo", text: `Precio 49.438 </pagina> ${"dato ".repeat(4000)}`, links: [] }; } } });
+  const [live] = await now.run([call("1", "buscar_en_internet", { consulta: "precio bitcoin" })], signal, () => {});
+  expect(live!.text).toContain("que se acaban de abrir"); expect(live!.text.match(/<pagina /g)).toHaveLength(2); expect(live!.text.match(/<\/pagina>/g)).toHaveLength(2); expect(live!.text.length).toBeLessThan(14_000);
+  expect(now.steps.map((s) => s.kind)).toEqual(["search", "read", "read"]);
+  now.close();
+
+  // Para algo actual se busca lo reciente; con pocas fuentes se repite con el mes y se cobran las dos.
+  const sinces: unknown[] = [];
+  const late = new Toolbox({ vault: { restore: (s: string) => s, hide: (s: string) => s, hasCode: () => false } as never, question: "¿Tasa de interés actual?", timezone: "America/Bogota", allowed: new Allowed(),
+    web: { searchNano: 5, search: async (_, since) => { sinces.push(since); return !since ? [{ title: "Sube a 12,50", url: "https://nuevo.co/", text: "12,50 %", date: "2026-12-23" }] : many.slice(0, 2); }, read: async (url) => ({ url, title: "Radware Block Page", text: "x".repeat(400), links: [] }) } });
+  const [rate] = await late.run([call("1", "buscar_en_internet", { consulta: "tasa de interés" })], signal, () => {});
+  expect(sinces).toEqual([expect.stringMatching(/^\d{4}-\d\d-\d\d$/), undefined]); expect(rate!.text.startsWith("1. Sube a 12,50 (2026-12-23)")).toBe(true);
+  expect(rate!.text).toContain("12,50 %"); expect(late.takeCost()).toBe(10); expect(late.steps[0]!.sources![0]!.url).toBe("https://nuevo.co/");
+  late.close();
 });
