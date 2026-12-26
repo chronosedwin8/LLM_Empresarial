@@ -14,6 +14,7 @@ it("toda ruta de administración rechaza a miembros, responsables y anónimos", 
     ["GET", "/departments"], ["POST", "/departments"], ["PATCH", `/departments/${id}`], ["DELETE", `/departments/${id}`],
     ["GET", "/models"], ["PATCH", "/models/x"], ["POST", "/models/x/test"], ["GET", "/settings"], ["PATCH", "/settings"],
     ["PUT", "/budgets"], ["DELETE", `/budgets/${id}`], ["GET", "/audit"], ["GET", "/stats"],
+    ["GET", "/assistants"], ["POST", "/assistants"], ["PATCH", `/assistants/${id}`], ["DELETE", `/assistants/${id}`], ["POST", `/assistants/${id}/files`], ["DELETE", `/assistants/${id}/files/${id}`],
   ] as const;
   for (const u of t.users.slice(1)) {
     const api = await client(app, u.email);

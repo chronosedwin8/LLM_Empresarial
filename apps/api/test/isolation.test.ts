@@ -22,9 +22,12 @@ it("ninguna tabla con tenant_id deja leer, modificar ni insertar en otra organiz
   const kept = (await api("POST", "/conversations")).body;
   expect((await api("PUT", `/conversations/${kept.id}/shares`, { departments: [dept.id], users: [] })).status).toBe(200);
 
+  const guide = (await api("POST", "/admin/assistants", { name: "Guía", instructions: "x", departmentIds: [dept.id] })).body.id;
+  await withScope(pool, { tenantId: a.tenantId }, (db) => db.query("insert into assistant_files (tenant_id,assistant_id,name,format,size_bytes,content,tokens) values ($1,$2,'a','txt',1,'x',1)", [a.tenantId, guide]));
+  await api("POST", "/templates", { title: "Circular", content: "x", published: true });
   const tables: string[] = (await pool.query(
     "select c.table_name from information_schema.columns c join pg_class k on k.relname=c.table_name and k.relkind='r' where column_name='tenant_id' and table_schema='public'")).rows.map((r: { table_name: string }) => r.table_name);
-  expect(tables.length).toBeGreaterThanOrEqual(11);
+  expect(tables.length).toBeGreaterThanOrEqual(15);
   const own = { tenantId: a.tenantId, userId: a.users[0]!.id };
   const other = { tenantId: b.tenantId, userId: b.users[0]!.id };
   for (const t of tables) {

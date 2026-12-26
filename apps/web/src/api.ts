@@ -19,10 +19,11 @@ export interface LibraryFile extends FileInfo { origin: "upload" | "generated"; 
 /** Archivos elegidos en la biblioteca que esperan al próximo mensaje del chat. */
 export const carried: { files: FileInfo[] } = { files: [] };
 export const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toLocaleString("es-CO", { maximumFractionDigits: 1 })} MB`);
-export async function upload(file: File): Promise<FileInfo> {
+export const upload = (file: File) => uploadTo<FileInfo>("/files", file);
+export async function uploadTo<T = any>(path: string, file: File): Promise<T> {
   if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "too_large", "El archivo supera el máximo de 20 MB.");
   let res: Response;
-  try { res = await fetch(`/api/files?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }); }
+  try { res = await fetch(`/api${path}?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }); }
   catch { throw new ApiError(0, "network", "No hay conexión con el servidor."); }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? "error", data?.error?.message ?? "No se pudo subir el archivo.");

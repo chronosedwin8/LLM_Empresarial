@@ -2,6 +2,7 @@
 import pg from "pg";
 import { migrate } from "./migrate.ts";
 import { hashPassword } from "../src/auth.ts";
+import { addStarter } from "../src/starter.ts";
 
 const env = (k: string) => process.env[k] ?? fail(k);
 function fail(k: string): never { throw new Error(`Falta ${k} en .env`); }
@@ -37,6 +38,8 @@ if (!(await db.query("select 1 from tenants")).rowCount) {
   await db.query("insert into memberships (tenant_id,user_id,role) values ($1,$2,'root')", [tenant, user]);
   await db.query("insert into tenant_models (tenant_id,model_id,enabled,is_default) values ($1,'nova-2-lite',true,true)", [tenant]);
   await db.query("insert into budgets (tenant_id,scope,scope_id,period,limit_nano) values ($1,'tenant',$1,'month',$2)", [tenant, 20_000_000_000]);
+  await db.query("select set_config('app.user_id',$1,true)", [user]);
+  await addStarter(db, tenant, user);
   console.log("Organización creada. Root:", email);
 }
 await db.query("commit");

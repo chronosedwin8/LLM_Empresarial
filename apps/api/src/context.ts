@@ -74,6 +74,17 @@ const WHOLE = /\b(tod[oa]s?|complet\w*|enter[oa]|resum\w*|sintesis|sintetiz\w*|t
 const DOCUMENT = /\b(archivos?|documentos?|adjuntos?|pdf|excel|hojas?|word|informes?|contratos?|tablas?|datos|texto|presentacion|imagen(es)?|fotos?|dibujos?|captura|escane\w*|paginas?)\b/;
 const mentions = (question: string, f: ContextFile) => plain(question).includes(plain(f.name.replace(/\.\w+$/, "")));
 
+/** Instrucciones de un asistente. Sus documentos pequeños viajan siempre, y al principio, para que el proveedor los reutilice a menor precio; de los grandes llegan fragmentos (`rest`). */
+export function assistantPrompt(a: { name: string; instructions: string; files: ContextFile[] }) {
+  const small: ContextFile[] = [], rest: ContextFile[] = [];
+  let left = SMALL_FILE * 2;
+  for (const f of a.files) if (f.tokens <= Math.min(SMALL_FILE, left)) { small.push(f); left -= f.tokens; } else rest.push(f);
+  const prompt = `\n\nEn esta conversación eres el asistente «${a.name}». Sigue estas instrucciones de la organización:\n<instrucciones>\n${a.instructions}\n</instrucciones>`
+    + (small.length ? `\n\nDocumentos de referencia del asistente:\n${small.map((f) => wrapFile(f.name, f.content)).join("\n\n")}` : "")
+    + (rest.length ? `\n\nDe estos documentos de referencia recibirás solo los fragmentos relacionados con cada pregunta: ${rest.map((f) => f.name).join(", ")}.` : "");
+  return { prompt, rest };
+}
+
 /** Quita de lo reciente las versiones de código que una respuesta posterior ya reemplazó. */
 function dropOldCode(rows: Row[]) {
   const seen = new Set<string>();
@@ -101,7 +112,7 @@ export function recentStart(rows: Row[], budget: number) {
   return start === rows.length ? 0 : start;
 }
 
-export function buildContext(all: Row[], summary: string, summarySeq: number, accepts: { image: boolean; pdf: boolean }): Built {
+export function buildContext(all: Row[], summary: string, summarySeq: number, accepts: { image: boolean; pdf: boolean }, reference: ContextFile[] = []): Built {
   const current = all.at(-1)!, question = current.content;
   let recent = all.filter((r) => r.seq > summarySeq);
   if (recent.reduce((n, r) => n + size(r), 0) > MAX_VERBATIM) recent = recent.slice(recentStart(recent, MAX_VERBATIM));
@@ -124,13 +135,14 @@ export function buildContext(all: Row[], summary: string, summarySeq: number, ac
     if (picked.length) extra.push(`<antes>\n${picked.map((c) => `${older[c.source]!.role === "user" ? "Usuario" : "Asistente"}: ${c.text}`).join("\n…\n")}\n</antes>`);
   }
   // Archivos de texto de mensajes anteriores que no viajan ya completos.
-  const texts = earlier.filter((f) => f.kind === "text" && !inline.has(f.id));
+  const library = new Set(reference.map((f) => f.id));
+  const texts = [...earlier.filter((f) => f.kind === "text" && !inline.has(f.id)), ...reference];
   const q = plain(question);
   const whole: ContextFile[] = [];
   if (WHOLE.test(q)) {
     let left = WHOLE_FILES;
     const named = texts.filter((f) => mentions(question, f));
-    for (const f of named.length ? named : texts) if ((named.length || lately.has(f.id) || DOCUMENT.test(q)) && f.tokens <= left) { whole.push(f); left -= f.tokens; }
+    for (const f of named.length ? named : texts) if ((named.length || (!library.has(f.id) && (lately.has(f.id) || DOCUMENT.test(q)))) && f.tokens <= left) { whole.push(f); left -= f.tokens; }
   }
   extra.push(...whole.map((f) => wrapFile(f.name, f.content)));
   const partial = texts.filter((f) => !whole.includes(f));
@@ -138,8 +150,9 @@ export function buildContext(all: Row[], summary: string, summarySeq: number, ac
     const pieces = partial.map((f, i) => chunks(f.content, i));
     let ranked = rank(pieces.flat(), question, hint);
     const direct = ranked.some((x) => x.direct);
-    // Sin coincidencias propias solo se sigue el tema de los archivos recientes.
-    if (!direct) ranked = ranked.filter((x) => lately.has(partial[x.chunk.source]!.id));
+    // Sin coincidencias propias solo se sigue el tema de los archivos recientes y, si no es un saludo, de los documentos del asistente.
+    const asks = terms(question).length > 0;
+    if (!direct) ranked = ranked.filter((x) => { const { id } = partial[x.chunk.source]!; return lately.has(id) || (asks && library.has(id)); });
     const picked = take(ranked, direct ? EXCERPTS : EXCERPTS / 2);
     for (const [i, f] of partial.entries()) {
       const mine = picked.filter((c) => c.source === i);

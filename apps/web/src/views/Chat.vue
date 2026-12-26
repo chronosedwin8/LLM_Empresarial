@@ -8,13 +8,15 @@ import FilePicker from "../components/FilePicker.vue";
 import Icon from "../components/Icon.vue";
 import ModelPicker from "../components/ModelPicker.vue";
 import Preview from "../components/Preview.vue";
+import Dialog from "../components/Dialog.vue";
+import Templates, { type Template } from "../components/Templates.vue";
 import ShareDialog from "../components/ShareDialog.vue";
 import { extract, save, slidesHtml, slidesPptx, toHtml, type Creation } from "../creations";
 import { count, useMoney } from "../money";
 import { useSession } from "../session";
 
 interface Msg { id: string; role: "user" | "assistant"; content: string; status: string; error?: string | null; model_id?: string; cost_nano?: number; queries?: number | null; input_tokens?: number; output_tokens?: number; estimated?: boolean; simulated?: boolean; usage_status?: string; cache_read_tokens?: number; context?: { sent: number; full: number } | null; user_id?: string; author?: string; files?: FileInfo[] }
-interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean }
+interface Conv { id: string; title: string; model_id: string | null; archived_at: string | null; own: boolean; owner?: string; shared: boolean; assistant?: { id: string; name: string; available: boolean } | null }
 interface Model extends ModelInfo { is_default: boolean }
 
 const me = useSession().me, money = useMoney(), { root, dollars } = money;
@@ -24,6 +26,12 @@ const list = ref<Conv[]>([]), models = ref<Model[]>([]), messages = ref<Msg[]>([
 const search = ref(""), archived = ref(false), menu = ref(false);
 const modelId = ref(""), draft = ref(""), error = ref(""), sending = ref(false), copied = ref("");
 const editing = ref(""), editText = ref(""), renaming = ref(""), renameText = ref(""), deleting = ref("");
+interface Assistant { id: string; name: string; description: string; model_id: string | null }
+/** Se elige antes del primer mensaje; después pertenece a la conversación. */
+const assistants = ref<Assistant[]>([]), assistant = ref<Assistant>(), templates = ref<Template[]>([]), templating = ref<string>();
+const loadStart = async () => { [assistants.value, templates.value] = await Promise.all([api<Assistant[]>("GET", "/assistants"), api<Template[]>("GET", "/templates")]); };
+function choose(a?: Assistant) { assistant.value = assistant.value?.id === a?.id ? undefined : a; drawing.value = deck.value = false; pick(assistant.value?.model_id); box.value?.focus(); }
+async function useTemplate(text: string) { draft.value = draft.value.trim() ? `${draft.value.trimEnd()}\n\n${text}` : text; drawing.value = deck.value = false; await nextTick(); grow(); box.value?.focus(); }
 interface Pending { key: number; name: string; info?: FileInfo; error?: string; /** Ya estaba en la biblioteca: quitarlo del mensaje no lo borra. */ kept?: boolean }
 const pending = ref<Pending[]>([]), dragging = ref(false), picker = ref<HTMLInputElement>();
 const scroller = ref<HTMLElement>(), box = ref<HTMLTextAreaElement>();
@@ -141,14 +149,14 @@ function pick(id?: string | null) {
 
 async function open(id?: string) {
   source?.close();
-  const t = ++loadToken;
+  const t = ++loadToken, before = modelId.value;
   error.value = ""; editing.value = ""; menu.value = false;
-  if (!id) { messages.value = []; conversation.value = undefined; pick(); return; }
+  if (!id) { messages.value = []; conversation.value = undefined; assistant.value = undefined; pick(); loadStart().catch(fail); return; }
   try {
     const c = await api("GET", `/conversations/${id}`);
     if (t !== loadToken) return;
     messages.value = c.messages; conversation.value = c;
-    pick(c.model_id);
+    if (modelId.value === before) pick(c.model_id); // si eligió otro mientras cargaba, se respeta
     await toBottom();
     if (live.value) listen(live.value.id);
   } catch (e) {
@@ -195,7 +203,7 @@ async function send(content: string | undefined, replaceMessageId?: string, file
   try {
     let id = current.value;
     if (!id) {
-      id = (await api("POST", "/conversations")).id as string;
+      id = (await api("POST", "/conversations", { assistantId: image ? null : assistant.value?.id })).id as string;
       await router.replace(`/c/${id}`);
     }
     // Reintentar el mismo envío tras un fallo de red reutiliza la clave y no cobra dos veces.
@@ -205,7 +213,7 @@ async function send(content: string | undefined, replaceMessageId?: string, file
     catch (e) { if (e instanceof ApiError && e.status) retry = undefined; throw e; }
     retry = undefined;
     await open(id);
-    await loadList();
+    void loadList().catch(fail); // sin esperarla: si no, un Enter rápido se perdería
     return true;
   } catch (e) { fail(e); return false; }
   finally { sending.value = false; }
@@ -238,7 +246,7 @@ const vFocus = { mounted: (el: HTMLElement) => el.focus() };
 watch(current, (id) => { preview.value = undefined; if (!sending.value) drawing.value = deck.value = false; if (!sending.value) void open(id); });
 onMounted(async () => {
   attach(carried.files); carried.files = [];
-  try { await ready; pick(modelId.value); await Promise.all([loadList(), current.value ? open(current.value) : undefined]); } catch (e) { fail(e); }
+  try { await ready; pick(modelId.value); await Promise.all([loadList(), current.value ? open(current.value) : loadStart()]); } catch (e) { fail(e); }
 });
 onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll); loadToken++; });
 </script>
@@ -268,11 +276,23 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
     <section class="flex min-w-0 flex-1 flex-col">
       <button class="link m-2 self-start md:hidden" @click="menu = !menu">{{ menu ? "Cerrar" : "Conversaciones" }}</button>
       <p v-if="conversation?.shared" class="border-b border-line px-4 py-1.5 text-center text-xs text-muted">{{ conversation.own ? "Conversación compartida con tu equipo." : `Conversación de ${conversation.owner}. Lo que envíes aquí cuenta en tu consumo.` }}</p>
+      <p v-if="conversation?.assistant" class="border-b border-line px-4 py-1.5 text-center text-xs text-muted">{{ conversation.assistant.available ? `Asistente: ${conversation.assistant.name}` : `El asistente ${conversation.assistant.name} ya no está disponible. La conversación continúa sin él.` }}</p>
       <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto max-w-3xl space-y-6 px-4 py-6">
-          <div v-if="!messages.length" class="pt-[18vh] text-center">
+          <div v-if="!messages.length" class="text-center" :class="!current && (assistants.length || templates.length) ? 'pt-[6vh]' : 'pt-[18vh]'">
             <h1 class="text-3xl font-bold">¿En qué trabajamos?</h1>
             <p class="mt-2 text-muted">Escribe tu consulta. Cada respuesta muestra {{ dollars ? "su costo" : "cuántas consultas usó" }}.</p>
+            <template v-if="!current">
+              <section v-if="assistants.length" class="mt-8 text-left" aria-labelledby="as"><h2 id="as" class="mb-2 font-medium">Asistentes</h2>
+                <div class="grid max-h-72 gap-2 overflow-y-auto p-0.5 sm:grid-cols-2">
+                  <button v-for="a in assistants" :key="a.id" type="button" class="card px-3 py-2.5 text-left hover:border-accent" :class="{ '!border-accent !bg-soft': assistant?.id === a.id }" :aria-pressed="assistant?.id === a.id" @click="choose(a)"><span class="block font-medium">{{ a.name }}</span><span class="block text-sm text-muted">{{ a.description }}</span></button>
+                </div></section>
+              <section class="mt-6 text-left" aria-labelledby="ts"><h2 id="ts" class="mb-2 font-medium">Plantillas</h2>
+                <div class="flex flex-wrap gap-2">
+                  <button v-for="t in templates.slice(0, 6)" :key="t.id" type="button" class="btn" :title="t.description" @click="templating = t.id">{{ t.title }}</button>
+                  <button type="button" class="link" @click="templating = ''">{{ templates.length ? "Ver todas" : "Crear una plantilla" }}</button>
+                </div></section>
+            </template>
           </div>
           <article v-for="(m, i) in messages" :key="m.id" :aria-label="m.role !== 'user' ? 'Asistente' : m.user_id === me?.userId ? 'Tú' : m.author">
             <div v-if="m.role === 'user'" class="ml-auto w-fit max-w-[85%]" :class="{ '!w-full': editing === m.id }">
@@ -329,6 +349,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
           </li>
         </ul>
         <div class="card p-2 focus-within:border-accent" :class="{ '!border-accent !bg-soft': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="dropped">
+          <div v-if="!current && assistant" class="mb-1 flex items-center gap-2 border-b border-line px-2 pb-2 text-sm">Asistente: <b class="font-medium">{{ assistant.name }}</b><button type="button" class="link ml-auto" aria-label="Quitar asistente" @click="choose()">Quitar</button></div>
           <div v-if="deck" class="mb-1 flex flex-wrap items-end gap-3 border-b border-line px-2 pb-2 text-sm">
             <div class="min-w-48 flex-1"><label class="label" for="da">¿Para quién es?</label><input id="da" v-model="deckOptions.audience" class="field" maxlength="80" placeholder="padres de familia, docentes…" /></div>
             <div><label class="label" for="dn">Diapositivas</label><select id="dn" v-model="deckOptions.slides" class="field"><option v-for="n in ['5', '8', '10', '15', '20']" :key="n">{{ n }}</option></select></div>
@@ -339,6 +360,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
             <input ref="picker" type="file" multiple class="hidden" :accept="accept" aria-label="Elegir archivos" @change="chosen" />
             <button type="button" class="tool" title="Adjuntar archivos" aria-label="Adjuntar" :disabled="!model" @click="picker?.click()"><Icon name="attach" /></button>
             <button type="button" class="tool" title="Elegir de la biblioteca" aria-label="Biblioteca" :disabled="!model" @click="picking = true"><Icon name="library" /></button>
+            <button v-if="chatModels.length" type="button" class="tool" title="Usar una plantilla" aria-label="Plantillas" @click="templating = ''"><Icon name="template" /></button>
             <button v-if="imageModel" type="button" class="tool" title="Crear imagen" aria-label="Crear imagen" :aria-pressed="drawing" :disabled="!chatModels.length" @click="drawing = !drawing; deck = false; box?.focus()"><Icon name="image" /><span v-if="drawing">Imagen</span></button>
             <button v-if="chatModels.length" type="button" class="tool" title="Crear presentación" aria-label="Crear presentación" :aria-pressed="deck" @click="deck = !deck; drawing = false; box?.focus()"><Icon name="slides" /><span v-if="deck">Presentación</span></button>
             <span class="mx-1 h-5 w-px bg-line" />
@@ -356,6 +378,7 @@ onBeforeUnmount(() => { source?.close(); clearTimeout(timer); clearInterval(poll
       </form>
     </section>
     <FilePicker v-if="picking" :max="10 - pending.length" @choose="attach" @close="picking = false; box?.focus()" />
+    <Dialog v-if="templating !== undefined" title="Plantillas" @close="templating = undefined; loadStart().catch(fail)"><template #default="{ close }"><div class="min-h-0 overflow-y-auto p-4"><Templates :start="templating" @use="(text: string) => { close(); void useTemplate(text); }" /></div></template></Dialog>
     <ShareDialog v-if="sharing" kind="conversations" :id="sharing.id" :name="sharing.title" @saved="(on: boolean) => { if (conversation && conversation.id === sharing?.id) conversation.shared = on; loadList().catch(fail); }" @close="sharing = undefined" />
     <Preview v-if="preview" :files="preview.files" :index="preview.index" :message-id="preview.messageId" class="w-[45%] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:w-full" @close="preview = undefined" />
   </div>

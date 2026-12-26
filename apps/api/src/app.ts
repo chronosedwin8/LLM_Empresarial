@@ -13,6 +13,7 @@ import { HttpError } from "./errors.ts";
 import { createAdapters } from "./gateway/adapters.ts";
 import type { ProviderAdapter } from "./gateway/types.ts";
 import { RunManager } from "./runs.ts";
+import { assistantAdminRoutes, assistantRoutes } from "./routes/assistants.ts";
 import { accountRoutes, authRoutes } from "./routes/auth.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { adminRoutes } from "./routes/admin.ts";
@@ -92,6 +93,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
     exportRoutes(r, s);
     reportRoutes(r, s);
     shareRoutes(r, s);
+    assistantRoutes(r, s);
     await r.register(async (a) => {
       a.addHook("onRequest", async (req) => {
         if (req.ctx.role !== "admin" && req.ctx.role !== "root") throw new HttpError(403, "forbidden", "Requiere permisos de administrador.");
@@ -100,6 +102,7 @@ export async function buildApp(config: Config, opts: { adapterFor?: Services["ad
       a.addHook("preSerialization", async (req, _reply, payload) => moneyOut(req.ctx, payload));
       adminRoutes(a, s);
       statsRoutes(a, s);
+      assistantAdminRoutes(a, s);
     }, { prefix: "/admin" });
   }, { prefix: "/api" });
 
